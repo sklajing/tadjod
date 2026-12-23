@@ -37,14 +37,23 @@ function closeCutScreen() {
 // วาดกรอบทุกชิ้นของหน้านี้ใหม่
 function updateCutScreen() {
   const allPieces = numberPieces(marks, cuts);
-  const questionCount = allPieces.filter((piece) => piece.type === 'question').length;
+  const questions = allPieces.filter((piece) => piece.type === 'question' && !piece.continued);
   const pieces = allPieces.filter((piece) => piece.page === cutPageNumber && piece.box);
 
   find('cut-frames').innerHTML = '';
   for (const piece of pieces) {
     const frame = createFrame(piece);
-    frame.append(createFrameLabel(piece, questionCount));
+    frame.classList.toggle('small', piece.box.width < 0.25);
+    frame.append(createFrameLabel(piece, questions));
     find('cut-frames').append(frame);
+
+    // จุดที่ปิดเฉลยไว้
+    for (const cover of piece.covers || []) {
+      const mark = document.createElement('div');
+      mark.className = 'cover-mark';
+      placeFrame(mark, cover);
+      find('cut-frames').append(mark);
+    }
   }
 
   find('auto-cut-button').disabled = pieces.length > 0;
@@ -69,15 +78,19 @@ function placeFrame(frame, box) {
 
 
 // ป้ายบนกรอบ: บอกเลขข้อ และมีปุ่มลบ
-function createFrameLabel(piece, questionCount) {
+function createFrameLabel(piece, questions) {
   const label = document.createElement('div');
   label.className = 'frame-label';
 
-  if (piece.type === 'answer' && questionCount > 0) {
-    label.append('เฉลยข้อ ', createAnswerChooser(piece, questionCount));
+  if (piece.type === 'answer' && questions.length > 0) {
+    label.append('เฉลยข้อ ', createAnswerChooser(piece, questions.length));
   } else {
     label.append(pieceLabel(piece));
   }
+  if (piece.type === 'question' && (piece.continued || piece.number > 1)) {
+    label.append(createJoinButton(piece, questions));
+  }
+  if (piece.covers) label.append(createUncoverButton(piece));
 
   const deleteButton = document.createElement('button');
   deleteButton.type = 'button';
@@ -87,6 +100,37 @@ function createFrameLabel(piece, questionCount) {
   label.append(deleteButton);
 
   return label;
+}
+
+
+// ปุ่มเปิดเฉลยท้ายโจทย์ที่ปิดไว้ (เผื่อเว็บปิดผิดที่)
+function createUncoverButton(piece) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = 'เลิกปิดเฉลย';
+  button.addEventListener('click', () => {
+    delete cuts[cutPageNumber].find((item) => item.id === piece.id).covers;
+    cutsChanged();
+  });
+  return button;
+}
+
+
+// ปุ่มบอกว่าโจทย์ชิ้นนี้เป็นส่วนต่อของข้อก่อนหน้า (โจทย์ที่ยาวข้ามหน้า)
+function createJoinButton(piece, questions) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = piece.continued ? 'แยกเป็นข้อใหม่' : `ต่อจากข้อ ${piece.number - 1}`;
+  button.addEventListener('click', () => {
+    const cut = cuts[cutPageNumber].find((item) => item.id === piece.id);
+    if (piece.continued) {
+      delete cut.target;
+    } else {
+      cut.target = questions[piece.number - 2].id;  // ข้อก่อนหน้า (นับจาก 0)
+    }
+    cutsChanged();
+  });
+  return button;
 }
 
 
@@ -111,7 +155,7 @@ function createAnswerChooser(piece, questionCount) {
 // ให้เฉลยชิ้นนี้เป็นของข้อที่เลือก
 function chooseAnswerOwner(answerId, problemNumber) {
   const pieces = numberPieces(marks, cuts);
-  const questions = pieces.filter((piece) => piece.type === 'question');
+  const questions = pieces.filter((piece) => piece.type === 'question' && !piece.continued);
 
   // จำคู่ปัจจุบันของเฉลยทุกชิ้นในหน้านี้ไว้ด้วย ชิ้นอื่นจะได้ไม่ขยับตาม
   for (const cut of cuts[cutPageNumber]) {
@@ -206,11 +250,22 @@ function endDrag(event) {
   const box = boxFromPoints(dragStart, pointOnSlide(event));
   cancelDrag();
 
-  // กรอบเล็กมากน่าจะเป็นการกดพลาด ไม่ต้องสร้าง
-  if (box.width < SMALLEST_CUT || box.height < SMALLEST_CUT) return;
+  // กรอบเล็กมากคือการกด ไม่ใช่การลาก
+  if (box.width < SMALLEST_CUT || box.height < SMALLEST_CUT) {
+    openSmallFrame(event);
+    return;
+  }
 
   addCut(cutPageNumber, selectedCutType(), box);
   cutsChanged();
+}
+
+// กรอบแคบ ๆ ไม่มีที่ให้ป้าย ต้องกดที่กรอบก่อน ป้ายถึงจะขึ้น
+function openSmallFrame(event) {
+  const pressed = document.elementFromPoint(event.clientX, event.clientY).closest('.frame.small');
+  for (const frame of find('cut-frames').children) {
+    frame.classList.toggle('open', frame === pressed);
+  }
 }
 
 function cancelDrag() {
@@ -226,151 +281,138 @@ function stopFlick(event) {
 }
 
 
-// ---------- หาเลขข้อ แล้วคิดกรอบให้ (ใช้ทั้ง 2 ปุ่มด้านล่าง) ----------
+// ---------- ปุ่ม "ช่วยตัดให้" (หน้าเดียว) และ "ตัดอัตโนมัติ" (ทั้งไฟล์) ----------
+// วิธีหาว่าข้อไหนอยู่ตรงไหน อยู่ใน auto-cut.js
 
-// หาบรรทัดที่ขึ้นต้นด้วยเลขข้อ
-// ได้ผลแบบนี้: [ { number: 1, top: 0.2 }, { number: 2, top: 0.5 }, ... ]
-function findProblemStarts(lines) {
-  const starts = [];
-  for (const line of lines) {
-    const number = readProblemNumber(line.text);
-    if (number === null) continue;
-
-    // เก็บเฉพาะเลขที่เรียงต่อกัน เช่น 1, 2, 3 จะได้ไม่หลงไปเอาเลขอื่นในโจทย์
-    const previous = starts[starts.length - 1];
-    if (previous && number !== previous.number + 1) continue;
-    starts.push({ number: number, top: line.top });
-  }
-  return starts;
-}
-
-// กรอบของข้อที่ index: ตั้งแต่เลขข้อนี้ ถึงก่อนเลขข้อถัดไป
-function boxOfProblem(starts, index) {
-  if (starts.length === 1) return { x: 0, y: 0, width: 1, height: 1 };  // มีข้อเดียว ใช้ทั้งหน้า
-
-  const top = starts[index].top;
-  const isLast = (index === starts.length - 1);
-  const bottom = isLast ? 1 : starts[index + 1].top;
-  return { x: 0, y: top, width: 1, height: bottom - top };
-}
-
-
-// ---------- ปุ่ม "ช่วยตัดให้" (ตัดเฉพาะหน้าที่เปิดอยู่) ----------
-
-async function autoCut() {
+async function autoCutPage() {
   const pageNumber = cutPageNumber;
-  const lines = await readPageLines(pdf, pageNumber);
-  if (pageNumber !== cutPageNumber || isCut(cuts, pageNumber)) return;
+  const type = selectedCutType();
+  const pageMarks = [...marks];
+  pageMarks[pageNumber - 1] = type;
 
-  const starts = findProblemStarts(lines);
-  if (starts.length < 2) {
-    showMessage('ไม่เจอเลขข้อที่เรียงกันในหน้านี้ ลากกรอบเองได้เลย');
+  const found = await runAutoCut(find('auto-cut-button'), pageMarks);
+  if (!found || pageNumber !== cutPageNumber || isCut(cuts, pageNumber)) return;
+
+  const pieces = found.pieces.filter((piece) => piece.page === pageNumber && piece.type === type);
+  if (pieces.length === 0) {
+    showMessage('ไม่เจอเลขข้อในหน้านี้ ลากกรอบเองได้เลย');
     return;
   }
-
-  starts.forEach((start, index) => {
-    addCut(pageNumber, selectedCutType(), boxOfProblem(starts, index));
-  });
+  addFoundPieces(pieces);
   cutsChanged();
-  showMessage(`ตัดให้ ${starts.length} ข้อ กรอบไหนไม่ตรง กดลบแล้วลากใหม่ได้`);
+  showMessage(`ตัดให้ ${pieces.length} กรอบ กรอบไหนไม่ตรง กดลบแล้วลากใหม่ได้`);
 }
 
-
-// ---------- ปุ่ม "ตัดอัตโนมัติ" (ตัดทั้งไฟล์) ----------
-
 async function autoCutAll() {
-  const button = find('auto-cut-all-button');
+  // เคยเลือกหรือตัดไว้แล้ว ถามก่อนว่าจะเริ่มใหม่ไหม ถ้าไม่ จะตัดเพิ่มเฉพาะหน้าที่เหลือ
+  const hasOld = listPieces(marks, cuts).length > 0;
+  const startOver = hasOld && await askToConfirm('มีหน้าที่เลือกหรือตัดไว้แล้ว ลบของเดิมแล้วตัดใหม่ทั้งไฟล์ไหม?');
+  const pageMarks = startOver ? marks.map(() => 'none') : marks;
+
+  const found = await runAutoCut(find('auto-cut-all-button'), pageMarks);
+  if (!found) return;
+  if (startOver) {
+    marks.fill('none');
+    cuts = {};
+  }
+
+  // ปกติเอาแค่โจทย์ ถ้าติ๊ก "เก็บเฉลยด้วย" ถึงจะเก็บเฉลยไว้ใต้กระดาษ
+  const keepAnswers = find('keep-answers').checked;
+  const before = listPieces(marks, cuts).length;
+  addFoundPieces(found.pieces.filter((piece) => keepAnswers || piece.type === 'question'));
+  guessWholePages(found, keepAnswers);
+  const added = listPieces(marks, cuts).length - before;
+
+  marksChanged();
+  if (!find('screen-cut').hidden) updateCutScreen();  // เผื่อผู้ใช้เปิดจอตัดไว้ระหว่างรอ
+
+  if (added > 0) {
+    showMessage(`ได้${describe(buildProblems(marks, cuts))} ข้อไหนไม่ตรง กด "แก้กรอบ" ใต้หน้านั้น`);
+  } else if (!found.hasText) {
+    showMessage('ไฟล์นี้เป็นรูปสแกน เว็บอ่านเลขข้อไม่ได้ ต้องกด "ตัดหลายข้อ" แล้วลากกรอบเอง');
+  } else {
+    showMessage('ไม่เจอโจทย์เพิ่ม ถ้ามีข้อที่ตกไป กด "ตัดหลายข้อ" แล้วลากกรอบเองได้');
+  }
+}
+
+// อ่านทั้งไฟล์แล้วหากรอบ ได้ null ถ้าอ่านไม่ได้ หรือผู้ใช้เปลี่ยนไฟล์ระหว่างรอ
+async function runAutoCut(button, pageMarks) {
   const openedPdf = pdf;
   button.disabled = true;
-
   try {
-    // อ่านให้ครบทุกหน้าก่อน แล้วค่อยตัดทีเดียว
-    const pages = [];
-    for (let pageNumber = 1; pageNumber <= openedPdf.numPages; pageNumber++) {
-      showMessage(`กำลังอ่านหน้า ${pageNumber} จาก ${openedPdf.numPages}`);
-      const lines = await readPageLines(openedPdf, pageNumber);
-      if (pdf !== openedPdf) return;  // ผู้ใช้เปลี่ยนไฟล์ระหว่างรอ
-      pages.push({
-        text: lines.map((line) => line.text).join(' '),
-        starts: findProblemStarts(lines),
-      });
-    }
-
-    const before = listPieces(marks, cuts).length;
-    const cutPages = cutAllPages(pages, choosePageTypes(pages));
-    const changed = cutPages > 0 || listPieces(marks, cuts).length !== before;
-    if (!changed) {
-      showMessage('ไม่เจอข้อที่จะตัดเพิ่ม ถ้าสไลด์เป็นรูปสแกน ต้องกด "ตัดหลายข้อ" แล้วลากกรอบเอง');
-      return;
-    }
-
-    marksChanged();
-    if (!find('screen-cut').hidden) updateCutScreen();  // เผื่อผู้ใช้เปิดจอตัดไว้ระหว่างรอ
-    showMessage(`ได้${describe(buildProblems(marks, cuts))} ข้อไหนไม่ตรง กด "แก้กรอบ" ใต้หน้านั้น`);
+    const found = await findCuts(openedPdf, pageMarks, (pageNumber) => {
+      if (pdf === openedPdf) showMessage(`กำลังอ่านหน้า ${pageNumber} จาก ${openedPdf.numPages}`);
+    });
+    return pdf === openedPdf ? found : null;
   } catch (error) {
     console.error(error);
     showMessage('อ่านตัวหนังสือในไฟล์นี้ไม่ได้ ต้องเลือกหน้าและลากกรอบเอง');
+    return null;
   } finally {
     button.disabled = false;
   }
 }
 
 
-// เลือกว่าแต่ละหน้าเป็นโจทย์ เฉลย หรือไม่ใช่ทั้งคู่
-function choosePageTypes(pages) {
-  // ถ้าผู้ใช้เลือกไว้แล้วให้เชื่อผู้ใช้ ถ้ายังไม่ได้เลือกให้เดาจากคำใน settings.js
-  const types = pages.map((page, i) => (marks[i] !== 'none' ? marks[i] : guessMark(page.text)));
+// เปลี่ยนกรอบที่หาเจอให้เป็นชิ้นจริง และจับคู่เฉลยกับโจทย์ตามเลขข้อ
+function addFoundPieces(pieces) {
+  const cutBefore = marks.map((mark, i) => isCut(cuts, i + 1));  // หน้าที่ผู้ใช้ตัดไว้เอง ไม่ไปยุ่ง
+  const chains = [...new Set(pieces.map((piece) => piece.chain))];
+  const questionIds = new Map(chains.map((chain) => [chain, {}]));  // ชุด > { เลขข้อ: id }
 
-  // ทั้งไฟล์ไม่มีคำบอกเลย (เช่น ใบงานที่มีแต่เลขข้อ) ให้ทุกหน้าที่มีเลขข้อเป็นโจทย์
-  if (types.every((type) => type === 'none')) {
-    return pages.map((page) => (page.starts.length > 0 ? 'question' : 'none'));
+  for (const piece of pieces) {
+    if (cutBefore[piece.page - 1]) continue;
+    const cut = addCut(piece.page, piece.type, piece.box);
+    if (piece.inRow) cut.inRow = true;
+    if (piece.covers.length > 0) cut.covers = piece.covers;
+    if (piece.lead) cut.lead = piece.lead;
+
+    const ownIds = questionIds.get(piece.chain);
+    if (piece.type === 'question' && !piece.continued) {
+      ownIds[piece.number] = cut.id;
+      continue;
+    }
+
+    // เฉลยที่แยกเป็นชุดต่างหาก ต้องหาก่อนว่าเป็นของโจทย์ชุดไหน
+    const owners = piece.chain.type === 'answer' ? questionChainsFor(piece.chain, chains) : [piece.chain];
+    const owner = owners.find((chain) => questionIds.get(chain)[piece.number]);
+    if (owner) cut.target = questionIds.get(owner)[piece.number];
   }
+}
 
-  // หน้าที่ไม่มีคำบอก แต่เลขข้อต่อจากหน้าก่อน ให้เป็นชนิดเดียวกับหน้าก่อน
-  // เช่น หน้าก่อนจบที่ข้อ 3 แล้วหน้านี้เริ่มที่ข้อ 4
-  for (let i = 1; i < pages.length; i++) {
-    const previousStarts = pages[i - 1].starts;
-    if (types[i] !== 'none' || previousStarts.length === 0 || pages[i].starts.length === 0) continue;
+// โจทย์ชุดที่น่าจะเป็นเจ้าของเฉลยชุดนี้ เรียงจากน่าจะใช่ที่สุด
+function questionChainsFor(answerChain, chains) {
+  // ถอยไปหากลุ่มเฉลยที่ติดกัน แล้วต่อด้วยกลุ่มโจทย์ที่ติดกัน
+  let start = chains.indexOf(answerChain);
+  while (start > 0 && chains[start - 1].type === 'answer') start--;
+  let end = chains.indexOf(answerChain) + 1;
+  while (end < chains.length && chains[end].type === 'answer') end++;
+  let firstQuestion = start;
+  while (firstQuestion > 0 && chains[firstQuestion - 1].type === 'question') firstQuestion--;
 
-    const lastNumber = previousStarts[previousStarts.length - 1].number;
-    if (pages[i].starts[0].number === lastNumber + 1) types[i] = types[i - 1];
-  }
-  return types;
+  const answers = chains.slice(start, end);
+  const questions = chains.slice(firstQuestion, start);
+
+  // จำนวนชุดเท่ากัน คู่กันตามลำดับ (โจทย์ชุด 1, 2 แล้วเฉลยชุด 1, 2)
+  if (answers.length === questions.length) return [questions[answers.indexOf(answerChain)]];
+  return questions.reverse();
 }
 
 
-// ตัดทุกหน้าที่เป็นโจทย์หรือเฉลย คืนจำนวนหน้าที่ตัด
-function cutAllPages(pages, types) {
-  let cutPages = 0;
-  let questionIds = {};  // questionIds[3] = id ของโจทย์ข้อ 3 ล่าสุด ใช้จับคู่กับเฉลยข้อ 3
+// สไลด์ที่ไม่มีเลขข้อ แต่มีบรรทัดที่ขึ้นต้นด้วยคำอย่าง "โจทย์" หรือ "จงหา" ให้ใช้ทั้งหน้าเป็น 1 ข้อ
+function guessWholePages({ pages, pieces }, keepAnswers) {
+  for (const page of pages) {
+    const untouched = marks[page.number - 1] === 'none' && !isCut(cuts, page.number);
+    const hasPieces = pieces.some((piece) => piece.page === page.number);
+    if (!untouched || hasPieces || !isSlide(page)) continue;
 
-  pages.forEach(({ starts }, i) => {
-    const pageNumber = i + 1;
-    const type = types[i];
-
-    // หน้าที่ผู้ใช้ตัดไว้เองแล้ว ไม่ไปยุ่ง
-    if (isCut(cuts, pageNumber)) {
-      questionIds = {};  // ไม่รู้ว่ากรอบพวกนั้นคือข้อเลขอะไร เลิกจับคู่ข้ามหน้านี้
-      return;
+    const startsWith = (words) => page.lines.some((line) => (
+      words.some((word) => cleanText(line.text).startsWith(cleanText(word)))
+    ));
+    if (startsWith(ANSWER_STARTS)) {
+      if (keepAnswers) marks[page.number - 1] = 'answer';
+    } else if (startsWith(QUESTION_WORDS)) {
+      marks[page.number - 1] = 'question';
     }
-    if (type === 'none') return;
-
-    // ไม่มีเลขข้อ ใช้ทั้งหน้าเป็น 1 ข้อ
-    if (starts.length === 0) {
-      marks[i] = type;
-      return;
-    }
-
-    // เริ่มนับข้อ 1 ใหม่ แปลว่าเป็นโจทย์ชุดใหม่
-    if (type === 'question' && starts[0].number === 1) questionIds = {};
-
-    starts.forEach((start, index) => {
-      const cut = addCut(pageNumber, type, boxOfProblem(starts, index));
-      if (type === 'question') questionIds[start.number] = cut.id;
-      if (type === 'answer' && questionIds[start.number]) cut.target = questionIds[start.number];
-    });
-    cutPages++;
-  });
-
-  return cutPages;
+  }
 }

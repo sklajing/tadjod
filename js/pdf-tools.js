@@ -17,7 +17,7 @@ function openPdf(bytes) {
 
 
 // วาดชิ้นหนึ่งของ PDF ลงบน canvas ให้กว้างตามที่กำหนด
-// piece.page = เลขหน้า, piece.box = ส่วนที่ตัด (null = ทั้งหน้า)
+// piece.page = เลขหน้า, piece.box = ส่วนที่ตัด (null = ทั้งหน้า), piece.covers = จุดที่ต้องปิด
 async function drawPiece(pdf, piece, canvas, width) {
   const box = piece.box || { x: 0, y: 0, width: 1, height: 1 };
   const page = await pdf.getPage(piece.page);
@@ -34,10 +34,19 @@ async function drawPiece(pdf, piece, canvas, width) {
     offsetX: -wholePage.width * box.x,
     offsetY: -wholePage.height * box.y,
   });
-  await page.render({
-    canvasContext: canvas.getContext('2d'),
-    viewport: viewport,
-  }).promise;
+  const context = canvas.getContext('2d');
+  await page.render({ canvasContext: context, viewport: viewport }).promise;
+
+  // ปิดเฉลยท้ายโจทย์
+  for (const cover of piece.covers || []) {
+    context.fillStyle = `rgb(${cover.color.join(',')})`;
+    context.fillRect(
+      (cover.x - box.x) * wholePage.width,
+      (cover.y - box.y) * wholePage.height,
+      cover.width * wholePage.width,
+      cover.height * wholePage.height,
+    );
+  }
 }
 
 
@@ -49,36 +58,111 @@ async function readPageText(pdf, pageNumber) {
 }
 
 
-// อ่านตัวหนังสือทีละบรรทัด จากบนลงล่าง
-// ได้ผลแบบนี้: [ { text: '1. จงหา...', top: 0.25 }, ... ]  (top = 0 คือบนสุดของหน้า)
-async function readPageLines(pdf, pageNumber) {
+// อ่านตัวหนังสือทั้งหน้าพร้อมตำแหน่ง ใช้หาเลขข้อใน auto-cut.js
+async function readPageLayout(pdf, pageNumber) {
   const page = await pdf.getPage(pageNumber);
   const viewport = page.getViewport({ scale: 1 });
   const content = await page.getTextContent();
+
+  const parts = content.items
+    .filter((item) => item.str.trim() !== '')
+    .map((item) => {
+      const [x, y] = viewport.convertToViewportPoint(item.transform[4], item.transform[5]);
+      const size = Math.hypot(item.transform[2], item.transform[3]);  // ขนาดตัวหนังสือ
+      return { text: item.str, x: x, right: x + item.width, y: y, size: size };
+    });
+
+  return { number: pageNumber, width: viewport.width, height: viewport.height, lines: buildLines(parts) };
+}
+
+
+// รวมตัวหนังสือที่สูงใกล้กันเป็นบรรทัด เรียงจากบนลงล่าง แต่ละบรรทัดหน้าตาแบบนี้
+//   { text: '1. จงหา', x, right, y, size, parts, letters: [ { char: '1', x: 63 }, ... ] }
+// text ไม่มีสระบน สระล่าง และวรรณยุกต์ ส่วน letters บอกว่าตัวอักษรแต่ละตัวอยู่ตรงไหน
+function buildLines(parts) {
   const lines = [];
-
-  for (const item of content.items) {
-    if (item.str.trim() === '') continue;
-
-    const [x, y] = viewport.convertToViewportPoint(item.transform[4], item.transform[5]);
-    const size = Math.hypot(item.transform[2], item.transform[3]);  // ขนาดตัวหนังสือ
-
-    // ตัวหนังสือที่สูงใกล้กัน ถือว่าอยู่บรรทัดเดียวกัน
-    let line = lines.find((other) => Math.abs(other.y - y) < size / 2);
+  for (const part of parts) {
+    let line = lines.find((other) => Math.abs(other.y - part.y) < part.size / 2);
     if (!line) {
-      line = { y: y, size: 0, parts: [] };
+      line = { y: part.y, size: 0, parts: [] };
       lines.push(line);
     }
-    line.size = Math.max(line.size, size);
-    line.parts.push({ x: x, text: item.str });
+    line.size = Math.max(line.size, part.size);
+    line.parts.push(part);
   }
 
-  lines.sort((a, b) => a.y - b.y);
-  return lines.map((line) => ({
-    text: line.parts.sort((a, b) => a.x - b.x).map((part) => part.text).join(' '),
-    // เผื่อที่ด้านบน 1.3 เท่าของตัวหนังสือ ไม่ให้ตัดโดนวรรณยุกต์
-    top: Math.max(0, (line.y - line.size * 1.3) / viewport.height),
-  }));
+  for (const line of lines) {
+    line.parts.sort((a, b) => a.x - b.x);
+    line.letters = [];
+    let previous = null;
+
+    for (const part of line.parts) {
+      const hasSpace = previous && part.x - previous.right > line.size * 0.1;
+      if (hasSpace) line.letters.push({ char: ' ', x: previous.right });
+
+      const chars = removeThaiMarks(part.text).split('');
+      const charWidth = (part.right - part.x) / chars.length;
+      chars.forEach((char, i) => line.letters.push({ char: char, x: part.x + i * charWidth }));
+      previous = part;
+    }
+
+    line.text = line.letters.map((letter) => letter.char).join('');
+    line.x = line.parts[0].x;
+    line.right = Math.max(...line.parts.map((part) => part.right));
+  }
+  return lines.sort((a, b) => a.y - b.y);
+}
+
+
+// วาดหน้าเล็ก ๆ ไว้ถามว่าตรงไหนมีหมึก (ตำแหน่งใช้หน่วยเดียวกับ readPageLayout)
+// samples = ผลของหน้าอื่น จุดที่เหมือนกันอย่างน้อย 2 หน้าถือว่าเป็นลายพื้นหลัง ไม่นับเป็นหมึก
+async function readInk(pdf, pageNumber, samples) {
+  const canvas = document.createElement('canvas');
+  await drawPiece(pdf, { page: pageNumber, box: null }, canvas, INK_CHECK_WIDTH);
+  const { width, height } = canvas;
+  const colors = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+
+  const page = await pdf.getPage(pageNumber);
+  const scale = INK_CHECK_WIDTH / page.getViewport({ scale: 1 }).width;
+  const clamp = (value, max) => Math.min(Math.max(Math.floor(value * scale), 0), max - 1);
+
+  // ความสว่างของจุดที่ i (แต่ละจุดมี 4 ค่า: แดง เขียว น้ำเงิน ความทึบ)
+  const brightnessAt = (i) => (colors[i * 4] + colors[i * 4 + 1] + colors[i * 4 + 2]) / 3;
+
+  const others = samples.filter((sample) => sample.pageNumber !== pageNumber);
+  const isTemplate = (i) => (
+    others.filter((sample) => Math.abs(sample.brightnessAt(i) - brightnessAt(i)) < 3).length >= 2
+  );
+
+  // สีพื้น = ความสว่างที่เจอบ่อยที่สุด
+  const counts = new Array(256).fill(0);
+  for (let i = 0; i < width * height; i++) counts[Math.round(brightnessAt(i))]++;
+  const background = counts.indexOf(Math.max(...counts));
+
+  return {
+    pageNumber: pageNumber,
+    brightnessAt: brightnessAt,
+
+    // แถวนี้มีหมึกไหม: แถวว่างคือแถวที่ทุกจุดสว่างเกือบเท่ากัน (ใช้ได้ทั้งพื้นขาวและพื้นเข้ม)
+    hasInk(y, left, right) {
+      const row = clamp(y, height) * width;
+      let darkest = 255;
+      let brightest = 0;
+      for (let x = clamp(left, width); x <= clamp(right, width); x++) {
+        // จุดที่เป็นลาย ให้คิดว่าเป็นสีพื้น
+        const brightness = isTemplate(row + x) ? background : brightnessAt(row + x);
+        darkest = Math.min(darkest, brightness);
+        brightest = Math.max(brightest, brightness);
+      }
+      return brightest - darkest > 40;
+    },
+
+    // สีของจุดนี้ เป็น [แดง, เขียว, น้ำเงิน]
+    colorAt(x, y) {
+      const i = (clamp(y, height) * width + clamp(x, width)) * 4;
+      return [colors[i], colors[i + 1], colors[i + 2]];
+    },
+  };
 }
 
 
@@ -99,8 +183,12 @@ async function createPdf(pdf, bytes, pieces) {
     const page = PDFLib.PDFPage.of(node, result.context.register(node), result);
 
     if (piece.box) {
-      const area = await boxInPdf(pdf, piece);
+      const area = await boxInPdf(pdf, piece.page, piece.box);
       page.setCropBox(area.x, area.y, area.width, area.height);
+    }
+    for (const cover of piece.covers || []) {
+      const [red, green, blue] = cover.color.map((value) => value / 255);
+      page.drawRectangle({ ...await boxInPdf(pdf, piece.page, cover), color: PDFLib.rgb(red, green, blue) });
     }
     result.addPage(page);
   }
@@ -111,11 +199,9 @@ async function createPdf(pdf, bytes, pieces) {
 
 // แปลงกรอบแบบสัดส่วน (0 ถึง 1) เป็นตำแหน่งจริงใน PDF
 // ต้องแปลงเพราะ PDF นับจากมุมล่างซ้าย ไม่ใช่บนซ้าย
-async function boxInPdf(pdf, piece) {
-  const page = await pdf.getPage(piece.page);
+async function boxInPdf(pdf, pageNumber, box) {
+  const page = await pdf.getPage(pageNumber);
   const viewport = page.getViewport({ scale: 1 });
-  const box = piece.box;
-
   const [x1, y1] = viewport.convertToPdfPoint(box.x * viewport.width, box.y * viewport.height);
   const [x2, y2] = viewport.convertToPdfPoint(
     (box.x + box.width) * viewport.width,

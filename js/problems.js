@@ -16,7 +16,11 @@
 //     id: 'abc',             ชื่อเฉพาะของชิ้นนี้
 //     type: 'question',      หรือ 'answer'
 //     box: { x: 0, y: 0.2, width: 1, height: 0.3 },
-//     target: 'xyz',         (เฉพาะเฉลย) id ของโจทย์ที่ผู้ใช้เลือกให้เอง
+//     target: 'xyz',         ชิ้นนี้เป็นของโจทย์ id ไหน (ไม่ใส่ก็ได้)
+//                            เฉลย = เป็นเฉลยของข้อนั้น, โจทย์ = เป็นส่วนต่อของข้อนั้น
+//     inRow: true,           (ไม่ใส่ก็ได้) เป็นช่องหนึ่งในแถวที่มีหลายข้อ เช่น ตารางเฉลย
+//     covers: [{ x, y, width, height, color }],  (ไม่ใส่ก็ได้) จุดที่ปิดไว้ เช่น [Ans: 5 V]
+//     lead: { page: 4, box: {...} },             (ไม่ใส่ก็ได้) คำสั่งที่ใช้ร่วมกันหลายข้อ
 //   }
 //   ตัวเลขใน box เป็นสัดส่วนของหน้า 0 = ซ้ายหรือบนสุด, 1 = ขวาหรือล่างสุด
 //
@@ -62,15 +66,27 @@ function listPieces(marks, cuts) {
 function numberPieces(marks, cuts) {
   const pieces = listPieces(marks, cuts);
 
-  // โจทย์: นับ 1, 2, 3, ... ไปตามลำดับ
-  const questions = pieces.filter((piece) => piece.type === 'question');
-  questions.forEach((question, index) => { question.number = index + 1; });
+  // โจทย์: นับ 1, 2, 3, ... ไปตามลำดับ ส่วนต่อของข้อเดิมไม่นับเป็นข้อใหม่
+  const questions = [];
+  for (const piece of pieces) {
+    if (piece.type !== 'question') continue;
+
+    const start = questions.find((question) => question.id === piece.target);
+    if (start) {
+      piece.number = start.number;
+      piece.continued = true;
+    } else {
+      questions.push(piece);
+      piece.number = questions.length;
+    }
+  }
 
   // เฉลย: จับคู่ทีละกลุ่ม กลุ่มหนึ่งคือโจทย์ที่ติดกัน แล้วตามด้วยเฉลยที่ติดกัน
   let groupQuestions = [];
   let groupAnswers = [];
 
   for (const piece of pieces) {
+    if (piece.continued) continue;
     if (piece.type === 'question') {
       if (groupAnswers.length > 0) {
         pairGroup(groupQuestions, groupAnswers);  // เจอโจทย์ใหม่ แปลว่าจบกลุ่มเก่า
@@ -117,21 +133,29 @@ function pairGroup(questions, answers) {
 
 
 // จัดทุกชิ้นให้เป็นข้อ ๆ
-// ได้ผลแบบนี้: [ { question: ชิ้นโจทย์, answers: [ชิ้นเฉลย, ...] }, ... ]
+// ได้ผลแบบนี้: [ { questions: [ชิ้นโจทย์, ...], answers: [ชิ้นเฉลย, ...] }, ... ]
+// (โจทย์ส่วนใหญ่มีชิ้นเดียว ถ้ายาวข้ามหน้าจะมีหลายชิ้น)
 function buildProblems(marks, cuts) {
   const pieces = numberPieces(marks, cuts);
   const questions = pieces.filter((piece) => piece.type === 'question');
   const answers = pieces.filter((piece) => piece.type === 'answer');
 
-  return questions.map((question) => ({
-    question: question,
-    answers: answers.filter((answer) => answer.number === question.number),
+  return questions.filter((question) => !question.continued).map(({ number }) => ({
+    questions: questions.filter((question) => question.number === number).flatMap(withLead),
+    answers: answers.filter((answer) => answer.number === number),
   }));
+}
+
+
+// ถ้ามีคำสั่งที่ใช้ร่วมกันหลายข้อ ให้แสดงคำสั่งก่อนโจทย์
+function withLead(question) {
+  return question.lead ? [question.lead, question] : [question];
 }
 
 
 // ข้อความบนป้ายของแต่ละชิ้น
 function pieceLabel(piece) {
+  if (piece.continued) return `โจทย์ข้อ ${piece.number} (ต่อ)`;
   if (piece.type === 'question') return 'โจทย์ข้อ ' + piece.number;
   if (piece.number > 0) return 'เฉลยข้อ ' + piece.number;
   return 'เฉลย ยังไม่มีโจทย์ก่อนหน้า';
@@ -140,17 +164,55 @@ function pieceLabel(piece) {
 
 // เรียงชิ้นสำหรับทำ PDF ชุดใหม่ ตามแบบที่ผู้ใช้เลือก
 function piecesForExport(problems, exportType) {
-  const questions = problems.map((problem) => problem.question);
+  // คำสั่งที่ใช้ร่วมกันหลายข้อ ใส่แค่ครั้งเดียวก่อนข้อแรกของกลุ่ม
+  const seen = new Set();
+  const isNew = (piece) => {
+    const key = JSON.stringify([piece.page, piece.box]);
+    const repeated = !piece.id && seen.has(key);  // คำสั่งไม่มี id
+    seen.add(key);
+    return !repeated;
+  };
+  const groups = problems.map(({ questions, answers }) => ({ questions: questions.filter(isNew), answers }));
+
+  const questions = groups.flatMap((problem) => problem.questions);
   const answers = problems.flatMap((problem) => problem.answers);
 
   if (exportType === 'questions') {
     return questions;
   }
   if (exportType === 'answers-last') {
-    return [...questions, ...answers];
+    return [...questions, ...joinRows(answers)];
   }
   // 'answers-after-each'
-  return problems.flatMap((problem) => [problem.question, ...problem.answers]);
+  return groups.flatMap((problem) => [...problem.questions, ...problem.answers]);
+}
+
+
+// ตารางเฉลยที่ตัดเป็นช่องเล็ก ๆ ในหน้าเดียวกัน รวมกลับเป็นตารางเดียว
+// ไม่งั้น PDF จะมีหน้าจิ๋ว ๆ เต็มไปหมด
+function joinRows(pieces) {
+  const joined = [];
+  for (const piece of pieces) {
+    const table = joined.find((other) => piece.inRow && other.inRow && other.page === piece.page);
+    if (table) {
+      table.box = boxAround(table.box, piece.box);
+    } else {
+      joined.push({ ...piece });
+    }
+  }
+  return joined;
+}
+
+// กรอบที่เล็กที่สุดที่ครอบทั้ง 2 กรอบ
+function boxAround(a, b) {
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return {
+    x: x,
+    y: y,
+    width: Math.max(a.x + a.width, b.x + b.width) - x,
+    height: Math.max(a.y + a.height, b.y + b.height) - y,
+  };
 }
 
 
@@ -158,26 +220,21 @@ function piecesForExport(problems, exportType) {
 
 // เดาว่าหน้านี้เป็นโจทย์ เฉลย หรือไม่ใช่ทั้งคู่
 function guessMark(pageText) {
-  const text = cleanText(pageText);
+  const text = removeIgnoredWords(cleanText(pageText));
 
-  if (ANSWER_WORDS.some((word) => text.includes(cleanText(word)))) return 'answer';
-  if (QUESTION_WORDS.some((word) => text.includes(cleanText(word)))) return 'question';
+  if (includesWord(text, ANSWER_WORDS)) return 'answer';
+  if (includesWord(text, QUESTION_WORDS)) return 'question';
   return 'none';
 }
 
+// ข้อความนี้มีคำใดคำหนึ่งในรายการไหม
+function includesWord(text, words) {
+  return words.some((word) => text.includes(cleanText(word)));
+}
 
-// ถ้าบรรทัดนี้ขึ้นต้นด้วยเลขข้อ ให้คืนเลขนั้น ถ้าไม่ใช่คืน null
-// รู้จักแบบนี้: "1. ..."  "1) ..."  "(1) ..."  "ข้อ 1 ..."  "ข้อที่ 1 ..."  "Q1 ..."
-function readProblemNumber(line) {
-  const text = removeThaiMarks(line).toLowerCase().trim();
-
-  const plain = text.match(/^\(?\s*(\d{1,2})\s*[.)](?!\d)/);
-
-  // "ข้อที่" ตัดวรรณยุกต์กับสระบนแล้วเหลือ "ขอท" ส่วน \s* คือเผื่อช่องว่างที่แทรกกลางคำ
-  const withWord = text.match(/^(?:ข\s*อ\s*ท?|q)\s*(\d{1,2})(?!\d)/);
-
-  const match = plain || withWord;
-  return match ? Number(match[1]) : null;
+// เอาคำใน IGNORED_WORDS ออก (ดู settings.js)
+function removeIgnoredWords(text) {
+  return IGNORED_WORDS.reduce((result, word) => result.replaceAll(cleanText(word), ''), text);
 }
 
 

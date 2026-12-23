@@ -9,7 +9,7 @@
 //   5. จอฝึกทำ
 //   6. จอโหลด PDF
 //   7. เริ่มทำงาน
-// (จอ "ตัดหลายข้อ" แยกไปอยู่ใน cutting.js)
+// (จอ "ตัดหลายข้อ" แยกไปอยู่ใน cutting.js ส่วนวิธีหาโจทย์อัตโนมัติอยู่ใน auto-cut.js)
 
 
 // ---------- 1. ข้อมูลที่เว็บจำอยู่ตอนนี้ ----------
@@ -237,16 +237,18 @@ function updatePageItem(item, pageNumber, pieces) {
   if (cut) {
     for (const piece of pieces) {
       const frame = createFrame(piece);
+      frame.classList.toggle('small', piece.box.width < 0.25);
       frame.textContent = piece.number || '?';
       frames.append(frame);
     }
   }
 }
 
-// เช่น "โจทย์ 5 ข้อ มีเฉลย 3 ข้อ"
+// เช่น "โจทย์ 5 ข้อ มีเฉลย 3 ข้อ" หรือ "โจทย์ 5 ข้อ"
 function describe(problems) {
   const withAnswer = problems.filter((problem) => problem.answers.length > 0);
-  return `โจทย์ ${problems.length} ข้อ มีเฉลย ${withAnswer.length} ข้อ`;
+  const answerText = withAnswer.length > 0 ? ` มีเฉลย ${withAnswer.length} ข้อ` : '';
+  return `โจทย์ ${problems.length} ข้อ${answerText}`;
 }
 
 // ปุ่ม "ช่วยเลือกให้": หาจากคำใน settings.js เติมเฉพาะหน้าที่ยังไม่ได้เลือก
@@ -309,32 +311,29 @@ async function showProblem() {
 
   // ปิดเฉลยไว้ก่อนทุกครั้งที่เปลี่ยนข้อ
   find('show-answer-button').hidden = !hasAnswer;
-  find('no-answer').hidden = hasAnswer;
+  const anyAnswer = problems.some((item) => item.answers.length > 0);
+  find('no-answer').hidden = hasAnswer || !anyAnswer;  // ทั้งไฟล์ไม่มีเฉลย ไม่ต้องบอกทุกข้อ
   find('answers').hidden = true;
   find('answers').innerHTML = '';
 
   // ใช้ canvas ใหม่ทุกข้อ กันภาพซ้อนกันตอนกดเปลี่ยนข้อเร็ว ๆ
-  const canvas = createSlideCanvas('โจทย์ข้อ ' + (currentProblem + 1));
-  canvas.id = 'question-canvas';
-  find('question-canvas').replaceWith(canvas);
-  await drawLargePiece(problem.question, canvas);
+  find('questions').innerHTML = '';
+  await drawPieces(problem.questions, find('questions'), 'โจทย์ข้อ ' + (currentProblem + 1));
 }
 
 async function showAnswer() {
   const problem = buildProblems(marks, cuts)[currentProblem];
-  const answers = find('answers');
-
   find('show-answer-button').hidden = true;
-  answers.hidden = false;
+  find('answers').hidden = false;
+  await drawPieces(problem.answers, find('answers'), 'เฉลยข้อ ' + (currentProblem + 1));
+}
 
-  // สร้างทุกหน้าให้ครบก่อน แล้วค่อยวาดทีละหน้า
-  const canvases = problem.answers.map(() => {
-    const canvas = createSlideCanvas('เฉลยข้อ ' + (currentProblem + 1));
-    answers.append(canvas);
-    return canvas;
-  });
-  for (let i = 0; i < canvases.length; i++) {
-    await drawLargePiece(problem.answers[i], canvases[i]);
+// วาดทุกชิ้นต่อกันลงในกล่อง (สร้าง canvas ให้ครบก่อน แล้วค่อยวาดทีละชิ้น)
+async function drawPieces(pieces, container, label) {
+  const canvases = pieces.map(() => createSlideCanvas(label));
+  container.append(...canvases);
+  for (let i = 0; i < pieces.length; i++) {
+    await drawLargePiece(pieces[i], canvases[i]);
   }
 }
 
@@ -438,7 +437,7 @@ find('start-practice-button').addEventListener('click', showProblem);
 
 // จอตัดหลายข้อ
 find('cut-done-button').addEventListener('click', closeCutScreen);
-find('auto-cut-button').addEventListener('click', autoCut);
+find('auto-cut-button').addEventListener('click', autoCutPage);
 find('clear-cut-button').addEventListener('click', clearCuts);
 find('cut-stage').addEventListener('pointerdown', startDrag);
 find('cut-stage').addEventListener('pointermove', moveDrag);

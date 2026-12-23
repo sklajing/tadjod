@@ -242,6 +242,9 @@ button:disabled { cursor: not-allowed; }
 
 .toolbar-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 
+.keep-answers { display: flex; align-items: center; gap: 8px; margin-right: 8px; cursor: pointer; }
+.keep-answers input { width: 18px; height: 18px; margin: 0; accent-color: var(--question); }
+
 .page-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
@@ -353,6 +356,9 @@ button:disabled { cursor: not-allowed; }
 .frame.question { border: 2px dashed #a37b00; background: #ffd43b2e; }
 .frame.answer { border: 2px dashed #c8452b; background: #ff9d8a33; }
 
+/* จุดที่ปิดเฉลยท้ายโจทย์ไว้ */
+.cover-mark { position: absolute; background: var(--ink-soft); opacity: 0.85; pointer-events: none; }
+
 .frame-label {
   position: absolute;
   top: 0;
@@ -378,6 +384,11 @@ button:disabled { cursor: not-allowed; }
   font: inherit;
 }
 
+/* กรอบแคบ เช่น ช่องในตารางเฉลย: กดที่กรอบแล้วป้ายถึงจะขึ้น */
+.frame.small .frame-label { display: none; }
+.frame.small.open { z-index: 2; }
+.frame.small.open .frame-label { display: flex; top: 100%; right: auto; left: 0; }
+
 /* กรอบบนรูปเล็กในจอเลือกหน้า มีแค่เลขข้อ */
 .small-frames { position: absolute; inset: 0; }
 .small-frames .frame {
@@ -388,6 +399,7 @@ button:disabled { cursor: not-allowed; }
   font-weight: 600;
   line-height: 1;
 }
+.small-frames .frame.small { border-width: 1px; font-size: 10px; }
 .small-frames .frame.question { background: #ffd43b80; }
 .small-frames .frame.answer { background: #ff9d8a80; }
 
@@ -413,6 +425,8 @@ button:disabled { cursor: not-allowed; }
   background: var(--paper);
   box-shadow: 0 6px 18px #0a2f2799;
 }
+
+.questions { display: grid; gap: 12px; }
 
 /* กระดาษที่ปิดเฉลยไว้ */
 .cover {

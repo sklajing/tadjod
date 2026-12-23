@@ -61,6 +61,7 @@
       </p>
       <div class="toolbar-buttons">
         <button class="button main" id="auto-cut-all-button" type="button">ตัดอัตโนมัติ</button>
+        <label class="keep-answers"><input type="checkbox" id="keep-answers"> เก็บเฉลยด้วย</label>
         <button class="button" id="guess-button" type="button">ช่วยเลือกให้</button>
         <button class="button" id="clear-button" type="button">ล้างที่เลือก</button>
       </div>
@@ -118,7 +119,8 @@
       <button class="button" id="next-button" type="button">ข้อถัดไป</button>
     </div>
 
-    <canvas class="slide" id="question-canvas" role="img"></canvas>
+    <!-- โจทย์ (ข้อที่ยาวข้ามหน้าจะมีหลายรูป) -->
+    <div class="questions" id="questions"></div>
 
     <!-- เฉลย: มีกระดาษปิดทับไว้ก่อน -->
     <button class="cover" id="show-answer-button" type="button">
@@ -178,6 +180,7 @@
   <script src="js/problems.js"></script>
   <script src="js/pdf-tools.js"></script>
   <script src="js/storage.js"></script>
+  <script src="js/auto-cut.js"></script>
   <script src="js/cutting.js"></script>
   <script src="js/app.js"></script>
 </body>
