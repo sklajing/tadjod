@@ -23,6 +23,7 @@
 
     <nav class="tabs" id="tabs" aria-label="ขั้นตอน" hidden>
       <button class="tab" id="tab-select" type="button">เลือกหน้า</button>
+      <button class="tab" id="tab-overview" type="button">ทุกข้อ</button>
       <button class="tab" id="tab-practice" type="button">ฝึกทำ</button>
       <button class="tab" id="tab-export" type="button">โหลด PDF</button>
     </nav>
@@ -111,6 +112,23 @@
   </main>
 
 
+  <!-- ==================== จอทุกข้อที่ตัดได้ ==================== -->
+  <main class="screen" id="screen-overview" hidden>
+    <p>กดที่รูปถ้าไม่เอาข้อนั้น หรือติ๊กออกที่หัวข้อเพื่อไม่เอาทั้งชุด</p>
+
+    <!-- overview.js จะเติมโจทย์แต่ละชุดลงในนี้ -->
+    <div id="overview-groups"></div>
+
+    <div class="summary">
+      <p id="overview-summary"></p>
+      <div class="toolbar-buttons">
+        <button class="button" id="overview-export-button" type="button">โหลด PDF</button>
+        <button class="button main" id="overview-practice-button" type="button">เริ่มฝึกทำ</button>
+      </div>
+    </div>
+  </main>
+
+
   <!-- ==================== จอที่ 3: ฝึกทำ ==================== -->
   <main class="screen practice" id="screen-practice" hidden>
     <div class="practice-bar">
@@ -180,8 +198,10 @@
   <script src="js/problems.js"></script>
   <script src="js/pdf-tools.js"></script>
   <script src="js/storage.js"></script>
+  <script src="js/scan.js"></script>
   <script src="js/auto-cut.js"></script>
   <script src="js/cutting.js"></script>
+  <script src="js/overview.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

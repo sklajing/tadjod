@@ -321,6 +321,7 @@ button:disabled { cursor: not-allowed; }
   font-weight: 600;
   box-shadow: 0 8px 28px #0a2f27cc;
 }
+.summary .button:not(.main) { background: #dcebe6; }
 
 
 /* ---------- จอตัดหลายข้อ ---------- */
@@ -402,6 +403,72 @@ button:disabled { cursor: not-allowed; }
 .small-frames .frame.small { border-width: 1px; font-size: 10px; }
 .small-frames .frame.question { background: #ffd43b80; }
 .small-frames .frame.answer { background: #ff9d8a80; }
+
+
+/* ---------- จอทุกข้อ ---------- */
+
+.group { margin: 28px 0 44px; }
+
+.group-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-bottom: 16px;
+  cursor: pointer;
+}
+.group-header input { width: 22px; height: 22px; margin: 0; accent-color: var(--question); }
+.group-name { font-family: var(--font-title); font-size: 22px; font-weight: 700; }
+.group-detail { color: #b9d6ce; }
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 480px), 1fr));
+  gap: 20px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 3px 8px #0a2f2766;
+}
+.card:hover { box-shadow: 0 8px 20px #0a2f27aa; }
+
+/* ข้อที่ยาวมากเห็นแค่ส่วนบน ดูเต็ม ๆ ได้ในจอฝึกทำ */
+.card-picture {
+  flex: 1;
+  max-height: 260px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+}
+.card-picture canvas { display: block; width: 100%; height: auto; }
+
+.card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 6px 6px 14px;
+  border-top: 2px dashed var(--question);
+  font-weight: 600;
+}
+.card-footer button {
+  padding: 3px 12px;
+  border: 0;
+  border-radius: 3px;
+  background: #dcebe6;
+  font-size: 15px;
+}
+.card-footer button:hover { background: #c8dfd8; }
+
+/* ข้อที่ไม่เอา: จางลง และรอยตัดเป็นสีเทา */
+.card.skipped { background: #a9c2bb; box-shadow: none; }
+.card.skipped .card-picture { opacity: 0.3; }
+.card.skipped .card-footer { border-color: var(--ink-soft); }
+.small-frames .frame.skipped { border-color: var(--ink-soft); background: #4c686040; }
 
 
 /* ---------- จอที่ 3: ฝึกทำ ---------- */
@@ -534,6 +601,7 @@ button:disabled { cursor: not-allowed; }
   .page-grid { grid-template-columns: 1fr 1fr; gap: 42px 18px; }
   .flag { padding: 1px 8px; font-size: 14px; }
 
+  #overview-export-button { display: none; }  /* มีปุ่มนี้ที่แถบบนแล้ว */
   .practice-bar .button { padding: 8px 12px; }
   .practice-bar h2 { font-size: 19px; }
   .export-paper { margin: 0; padding: 24px; }

@@ -13,6 +13,7 @@
 //   column = 1 คอลัมน์ของหน้า (หน้าทั่วไปมีคอลัมน์เดียว)
 //   label  = เลขข้อ 1 ตัว: { word, prefix, number, x, y, size, column, line, startsLine }
 //            เช่น "ตัวอย่าง 3.2" คือ word: 'ตวอยาง', prefix: '3', number: 2
+//   page.isScan = true ถ้าเป็นรูปที่อ่านตัวหนังสือด้วย scan.js
 //   chain  = ชุดของ label ที่เลขเรียงกัน: { labels: [...], word, prefix, x, heading, type }
 // ตำแหน่ง y นับจากบนลงล่าง หน่วยเดียวกับขนาดตัวหนังสือ
 
@@ -25,7 +26,22 @@ async function findCuts(pdf, pageMarks, onProgress) {
     onProgress(pageNumber);
     pages.push(await readPageLayout(pdf, pageNumber));
   }
-  const hasText = pages.some((page) => page.lines.length > 0);  // รูปสแกนจะไม่มีตัวหนังสือเลย
+
+  // หน้าที่เป็นรูป ต้องอ่านตัวหนังสือจากรูปก่อน
+  const imagePages = [];
+  for (const page of pages) {
+    if (await isImagePage(pdf, page)) imagePages.push(page);
+  }
+  for (const page of imagePages) {
+    onProgress(page.number, true);
+    try {
+      page.lines = await readScannedLines(pdf, page);
+      page.isScan = true;
+    } catch (error) {
+      console.error(error);  // อ่านรูปไม่ได้ ผู้ใช้ต้องลากกรอบเอง
+      break;
+    }
+  }
 
   const columns = splitIntoColumns(pages);
   const { chains, sections } = findChains(columns, pageMarks);
@@ -47,26 +63,22 @@ async function findCuts(pdf, pageMarks, onProgress) {
     if (needed) await measureColumn(pdf, column, samples);
   }
 
-  // หน้าที่เป็นรูป ไม่มีตัวหนังสือให้อ่าน (หน้าว่างไม่นับ)
-  const imagePages = [];
-  for (const page of pages.filter((item) => hasText && countLetters(item) < 40)) {
-    const ink = await readInk(pdf, page.number, []);
-    const isText = (y) => page.lines.some((line) => y > line.y - line.size * 1.3 && y < line.y + line.size * 0.6);
-    const rows = Array.from({ length: 70 }, (_, i) => page.height * (0.15 + i / 100));
-    const imageRows = rows.filter((y) => !isText(y) && ink.hasInk(y, 0, page.width));
-    if (imageRows.length >= 10) imagePages.push(page.number);
-  }
-
   return {
-    hasText: hasText,
     pages: pages,
-    imagePages: imagePages,
+    imagePages: imagePages.map((page) => page.number),
     pieces: planCuts(columns, chains, sections),
   };
 }
 
-function countLetters(page) {
-  return page.lines.map((line) => line.text.replace(/[^a-zก-๙]/gi, '')).join('').length;
+// หน้าที่แทบไม่มีตัวหนังสือให้อ่าน แต่มีรูป (หน้าว่างไม่นับ)
+async function isImagePage(pdf, page) {
+  const letters = page.lines.map((line) => line.text.replace(/[^a-zก-๙]/gi, '')).join('');
+  if (letters.length >= 40 || page.lines.some((line) => readLabel(line.text))) return false;
+
+  const ink = await readInk(pdf, page.number, []);
+  const isText = (y) => page.lines.some((line) => y > line.y - line.size * 1.3 && y < line.y + line.size * 0.6);
+  const rows = Array.from({ length: 70 }, (_, i) => page.height * (0.15 + i / 100));
+  return rows.filter((y) => !isText(y) && ink.hasInk(y, 0, page.width)).length >= (letters === '' ? 4 : 10);
 }
 
 
@@ -105,6 +117,7 @@ function splitIntoColumns(pages) {
 function isPageEdge(line, page, pages) {
   const nearEdge = line.y < page.height * 0.15 || line.y > page.height * 0.88;
   if (!nearEdge || isBareHeading(line.text)) return false;
+  if (page.isScan && headingType(line.text)) return false;  // ใบงานที่สแกนมารวมกัน มีหัวข้อเหมือนกันได้
   if (/[._…]{8}/.test(line.text) && line.y < page.height / 2) return true;  // ช่องกรอก "ชื่อ........"
   if (pages.length < 3) return false;
 
@@ -416,10 +429,45 @@ function findChains(columns, pageMarks) {
     mainChains.forEach((chain) => { chain.type = chain.isSection ? null : 'question'; });
   }
 
+  nameGroups(mainChains.filter((chain) => chain.type === 'question'));
   return {
     chains: mainChains.filter((chain) => chain.type),
     sections: mainChains.filter((chain) => !chain.type),
   };
+}
+
+// ตั้งชื่อชุด (chain.group) ให้จอ "ทุกข้อ" ชื่อที่ซ้ำกันจะเติม (2) (3) ต่อท้าย
+function nameGroups(chains) {
+  const used = [];  // { name, group, last: เลขข้อสุดท้าย }
+  for (const chain of chains) {
+    const name = groupName(chain);
+    const same = used.filter((item) => item.name === name);
+    const before = same[same.length - 1];
+    const last = chain.labels[chain.labels.length - 1].number;
+
+    // เลขข้อเดินต่อจากชุดก่อน เช่น 1-5 แล้ว 10-13 ถือว่าเป็นชุดเดิม
+    if (before && chain.labels[0].number > before.last) {
+      chain.group = before.group;
+      before.last = last;
+    } else {
+      chain.group = before ? `${name} (${same.length + 1})` : name;
+      used.push({ name: name, group: chain.group, last: last });
+    }
+  }
+}
+
+function groupName(chain) {
+  // "ตัวอย่าง 7.1–7.6"
+  if (chain.word) {
+    const isExample = EXAMPLE_WORDS.some((word) => cleanText(word) === chain.word);
+    const numbers = [chain.labels[0], chain.labels[chain.labels.length - 1]].map(fullNumber);
+    return (isExample ? 'ตัวอย่าง' : 'โจทย์') + (chain.prefix ? ` ${[...new Set(numbers)].join('–')}` : '');
+  }
+  // ข้อ 2.1 2.2 2.3 อยู่ใต้หัวข้อ "2. สมการแยกตัวแปรได้"
+  if (chain.parent) {
+    return readableText(chain.parent.labels.findLast((label) => fullNumber(label) === chain.prefix).line);
+  }
+  return chain.heading ? readableText(chain.heading.line) : 'โจทย์';
 }
 
 // ป้ายใต้รูป เช่น "ข้อ 4      ข้อ 5" ที่ข้อ 4. กับ 5. อยู่ข้างบนแล้ว
@@ -962,7 +1010,7 @@ function makeCover({ column }, { left, right, y, size }) {
 // เติม column.ink (ไว้ถามว่าตรงไหนมีหมึก) กับ column.top และ column.bottom (ขอบของเนื้อหา)
 async function measureColumn(pdf, column, samples) {
   const { page, header, footer } = column;
-  if (!page.ink) page.ink = await readInk(pdf, page.number, samples);
+  if (!page.ink) page.ink = await readInk(pdf, page.number, samples, page.isScan);
   column.ink = page.ink;
   column.top = Math.max(0, ...header.map((line) => line.y + line.size * 0.5));
   column.bottom = page.height;

@@ -114,9 +114,38 @@ function buildLines(parts) {
 }
 
 
+// ฟอนต์ไทยรุ่นเก่าเก็บวรรณยุกต์เป็นรหัส F700 ถึง F71A รายการนี้คือรหัสปกติของแต่ละตัว เรียงตามลำดับ
+const THAI_FONT_CODES = [
+  '\u0E10', '\u0E34', '\u0E35', '\u0E36', '\u0E37',             // ฐ อิ อี อึ อื
+  '\u0E48', '\u0E49', '\u0E4A', '\u0E4B', '\u0E4C',             // อ่ อ้ อ๊ อ๋ อ์
+  '\u0E48', '\u0E49', '\u0E4A', '\u0E4B', '\u0E4C',             // อ่ อ้ อ๊ อ๋ อ์
+  '\u0E0D', '\u0E31', '\u0E4D', '\u0E47',                       // ญ อั อํ อ็
+  '\u0E48', '\u0E49', '\u0E4A', '\u0E4B', '\u0E4C',             // อ่ อ้ อ๊ อ๋ อ์
+  '\u0E38', '\u0E39', '\u0E3A',                                 // อุ อู อฺ
+];
+
+// ข้อความของบรรทัดแบบที่คนอ่าน มีสระและวรรณยุกต์ครบ (เท่าที่ไฟล์มีให้)
+function readableText(line) {
+  let text = '';
+  let previous = null;
+  for (const part of line.parts) {
+    if (previous && part.x - previous.right > line.size * 0.2) text += ' ';
+    text += part.text;
+    previous = part;
+  }
+
+  return fixBrokenLetters(text)
+    .replace(/[\uF700-\uF71A]/g, (char) => THAI_FONT_CODES[char.charCodeAt(0) - 0xF700])
+    .replace(/\s+(?=[\u0E31\u0E33-\u0E3A\u0E47-\u0E4E])/g, '')  // สระต้องติดกับพยัญชนะ
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+
 // วาดหน้าเล็ก ๆ ไว้ถามว่าตรงไหนมีหมึก (ตำแหน่งใช้หน่วยเดียวกับ readPageLayout)
 // samples = ผลของหน้าอื่น จุดที่เหมือนกันอย่างน้อย 2 หน้าถือว่าเป็นลายพื้นหลัง ไม่นับเป็นหมึก
-async function readInk(pdf, pageNumber, samples) {
+// isScan = เป็นรูปถ่ายหรือสแกน กระดาษอาจมีเงาไม่เท่ากันทั้งหน้า ต้องเทียบกับความสว่างของกระดาษแถวนั้น
+async function readInk(pdf, pageNumber, samples, isScan = false) {
   const canvas = document.createElement('canvas');
   await drawPiece(pdf, { page: pageNumber, box: null }, canvas, INK_CHECK_WIDTH);
   const { width, height } = canvas;
@@ -127,7 +156,10 @@ async function readInk(pdf, pageNumber, samples) {
   const clamp = (value, max) => Math.min(Math.max(Math.floor(value * scale), 0), max - 1);
 
   // ความสว่างของจุดที่ i (แต่ละจุดมี 4 ค่า: แดง เขียว น้ำเงิน ความทึบ)
-  const brightnessAt = (i) => (colors[i * 4] + colors[i * 4 + 1] + colors[i * 4 + 2]) / 3;
+  const rawBrightnessAt = (i) => (colors[i * 4] + colors[i * 4 + 1] + colors[i * 4 + 2]) / 3;
+  const paper = isScan ? measurePaper(rawBrightnessAt, width, height) : null;
+  const brightnessAt = paper ? (i) => (rawBrightnessAt(i) / paper(i)) * 255 : rawBrightnessAt;
+  const smallestDifference = isScan ? 100 : 40;  // ต้องเข้มกว่าพื้นเท่าไรถึงนับเป็นหมึก
 
   const others = samples.filter((sample) => sample.pageNumber !== pageNumber);
   const isTemplate = (i) => (
@@ -154,7 +186,7 @@ async function readInk(pdf, pageNumber, samples) {
         darkest = Math.min(darkest, brightness);
         brightest = Math.max(brightest, brightness);
       }
-      return brightest - darkest > 40;
+      return brightest - darkest > smallestDifference;
     },
 
     // ในช่องนี้มีสีสดไหม เช่น ตัวหนังสือสีแดง (ดำ เทา ขาว ไม่นับ)
@@ -176,6 +208,20 @@ async function readInk(pdf, pageNumber, samples) {
       return [colors[i], colors[i + 1], colors[i + 2]];
     },
   };
+}
+
+
+// ความสว่างของกระดาษรอบ ๆ แต่ละจุด: แบ่งรูปเป็นช่อง 30 x 30 แล้วใช้จุดที่สว่างที่สุดของช่องนั้น
+function measurePaper(brightnessAt, width, height) {
+  const cell = 30;
+  const across = Math.ceil(width / cell);
+  const brightest = new Array(across * Math.ceil(height / cell)).fill(1);
+  const cellOf = (i) => Math.floor(Math.floor(i / width) / cell) * across + Math.floor((i % width) / cell);
+
+  for (let i = 0; i < width * height; i++) {
+    brightest[cellOf(i)] = Math.max(brightest[cellOf(i)], brightnessAt(i));
+  }
+  return (i) => brightest[cellOf(i)];
 }
 
 

@@ -9,7 +9,7 @@
 //   5. จอฝึกทำ
 //   6. จอโหลด PDF
 //   7. เริ่มทำงาน
-// (จอ "ตัดหลายข้อ" แยกไปอยู่ใน cutting.js ส่วนวิธีหาโจทย์อัตโนมัติอยู่ใน auto-cut.js)
+// (จอ "ตัดหลายข้อ" อยู่ใน cutting.js จอ "ทุกข้อ" อยู่ใน overview.js ส่วนวิธีหาโจทย์อัตโนมัติอยู่ใน auto-cut.js)
 
 
 // ---------- 1. ข้อมูลที่เว็บจำอยู่ตอนนี้ ----------
@@ -19,6 +19,7 @@ let fileBytes = null;    // เนื้อไฟล์ PDF ต้นฉบั�
 let fileName = '';       // ชื่อไฟล์
 let marks = [];          // แต่ละหน้าเป็นอะไร (ดูคำอธิบายใน problems.js)
 let cuts = {};           // หน้าที่ตัดเป็นหลายข้อ (ดูคำอธิบายใน problems.js)
+let skipped = [];        // id ของข้อที่ผู้ใช้ไม่เอา (เลือกในจอ "ทุกข้อ")
 let currentProblem = 0;  // กำลังฝึกข้อที่เท่าไร (นับจาก 0)
 
 
@@ -29,12 +30,17 @@ function find(id) {
   return document.getElementById(id);
 }
 
-// เปลี่ยนจอ: name คือ 'start', 'select', 'cut', 'practice' หรือ 'export'
+// โจทย์ที่จะฝึกทำหรือโหลด (ไม่รวมข้อที่ผู้ใช้ไม่เอา)
+function chosenProblems() {
+  return buildProblems(marks, cuts).filter((problem) => !skipped.includes(problem.id));
+}
+
+// เปลี่ยนจอ: name คือ 'start', 'select', 'cut', 'overview', 'practice' หรือ 'export'
 function showScreen(name) {
-  for (const screen of ['start', 'select', 'cut', 'practice', 'export']) {
+  for (const screen of ['start', 'select', 'cut', 'overview', 'practice', 'export']) {
     find('screen-' + screen).hidden = (screen !== name);
   }
-  for (const tab of ['select', 'practice', 'export']) {
+  for (const tab of ['select', 'overview', 'practice', 'export']) {
     find('tab-' + tab).classList.toggle('active', tab === name);
   }
   if (name === 'cut') find('tab-select').classList.add('active');
@@ -72,13 +78,14 @@ async function openNewFile(file) {
   if (!file) return;
 
   const bytes = await file.arrayBuffer();
-  const opened = await openFile(file.name, bytes, null, null);
+  const opened = await openFile(file.name, bytes, {});
   if (!opened) return;
 
   try {
     await saveItem('file', { name: fileName, bytes: fileBytes });
     await saveItem('marks', marks);
     await saveItem('cuts', cuts);
+    await saveItem('skipped', skipped);
   } catch (error) {
     console.error(error);
     showMessage('เปิดไฟล์ได้ แต่เบราว์เซอร์นี้จำไฟล์ไว้ให้ไม่ได้ ถ้าปิดหน้าเว็บต้องเลือกใหม่');
@@ -86,9 +93,9 @@ async function openNewFile(file) {
 }
 
 // เปิดไฟล์และไปจอเลือกหน้า
-// (savedMarks กับ savedCuts = สิ่งที่เคยเลือกไว้ ถ้าไม่มีใส่ null)
+// (saved = สิ่งที่เคยเลือกไว้ { marks, cuts, skipped } ถ้าเป็นไฟล์ใหม่ใส่ {})
 // ได้ true ถ้าเปิดสำเร็จ
-async function openFile(name, bytes, savedMarks, savedCuts) {
+async function openFile(name, bytes, saved) {
   showMessage('กำลังเปิดไฟล์');
 
   let newPdf;
@@ -107,8 +114,9 @@ async function openFile(name, bytes, savedMarks, savedCuts) {
   pdf = newPdf;
   fileBytes = bytes;
   fileName = name;
-  marks = savedMarks || new Array(pdf.numPages).fill('none');
-  cuts = savedCuts || {};
+  marks = saved.marks || new Array(pdf.numPages).fill('none');
+  cuts = saved.cuts || {};
+  skipped = saved.skipped || [];
   currentProblem = 0;
 
   find('message').hidden = true;
@@ -132,9 +140,11 @@ async function showResumeButton() {
 
 async function resumeFile() {
   const savedFile = await loadItem('file');
-  const savedMarks = await loadItem('marks');
-  const savedCuts = await loadItem('cuts');
-  await openFile(savedFile.name, savedFile.bytes, savedMarks, savedCuts);
+  await openFile(savedFile.name, savedFile.bytes, {
+    marks: await loadItem('marks'),
+    cuts: await loadItem('cuts'),
+    skipped: await loadItem('skipped'),
+  });
 }
 
 
@@ -196,6 +206,7 @@ function marksChanged() {
   updateSelectScreen();
   saveItem('marks', marks).catch(console.error);
   saveItem('cuts', cuts).catch(console.error);
+  saveItem('skipped', skipped).catch(console.error);
 }
 
 // อัปเดตป้ายบนทุกหน้า และบรรทัดสรุปด้านล่าง
@@ -208,9 +219,10 @@ function updateSelectScreen() {
     updatePageItem(item, pageNumber, pieces);
   }
 
-  const problems = buildProblems(marks, cuts);
+  const problems = chosenProblems();
   const hasProblems = problems.length > 0;
   find('summary-text').textContent = hasProblems ? describe(problems) : 'ยังไม่ได้เลือกโจทย์';
+  find('tab-overview').disabled = buildProblems(marks, cuts).length === 0;
   find('start-practice-button').disabled = !hasProblems;
   find('tab-practice').disabled = !hasProblems;
   find('tab-export').disabled = !hasProblems;
@@ -238,6 +250,7 @@ function updatePageItem(item, pageNumber, pieces) {
     for (const piece of pieces) {
       const frame = createFrame(piece);
       frame.classList.toggle('small', piece.box.width < 0.25);
+      frame.classList.toggle('skipped', skipped.includes(piece.id) || skipped.includes(piece.target));
       frame.textContent = piece.number || '?';
       frames.append(frame);
     }
@@ -293,6 +306,7 @@ async function clearMarks() {
   if (!await askToConfirm('ล้างหน้าที่เลือกและกรอบที่ตัดไว้ทั้งหมด?')) return;
   marks.fill('none');
   cuts = {};
+  skipped = [];
   marksChanged();
 }
 
@@ -300,7 +314,7 @@ async function clearMarks() {
 // ---------- 5. จอฝึกทำ ----------
 
 async function showProblem() {
-  const problems = buildProblems(marks, cuts);
+  const problems = chosenProblems();
   const problem = problems[currentProblem];
   const hasAnswer = problem.answers.length > 0;
 
@@ -322,7 +336,7 @@ async function showProblem() {
 }
 
 async function showAnswer() {
-  const problem = buildProblems(marks, cuts)[currentProblem];
+  const problem = chosenProblems()[currentProblem];
   find('show-answer-button').hidden = true;
   find('answers').hidden = false;
   await drawPieces(problem.answers, find('answers'), 'เฉลยข้อ ' + (currentProblem + 1));
@@ -358,7 +372,7 @@ function createSlideCanvas(label) {
 // step = 1 ไปข้อถัดไป, step = -1 ย้อนกลับ
 function moveProblem(step) {
   const target = currentProblem + step;
-  if (target < 0 || target >= buildProblems(marks, cuts).length) return;
+  if (target < 0 || target >= chosenProblems().length) return;
   currentProblem = target;
   showProblem();
 }
@@ -374,14 +388,14 @@ function handleKey(event) {
 // ---------- 6. จอโหลด PDF ----------
 
 function showExport() {
-  find('export-summary').textContent = describe(buildProblems(marks, cuts));
+  find('export-summary').textContent = describe(chosenProblems());
   showScreen('export');
 }
 
 async function exportPdf() {
   const button = find('download-button');
   const exportType = document.querySelector('input[name="export-type"]:checked').value;
-  const groups = piecesForExport(buildProblems(marks, cuts), exportType);
+  const groups = piecesForExport(chosenProblems(), exportType);
   button.disabled = true;
 
   try {
@@ -426,6 +440,7 @@ document.addEventListener('drop', (event) => {
 
 // แถบบน
 find('tab-select').addEventListener('click', () => showScreen('select'));
+find('tab-overview').addEventListener('click', showOverview);
 find('tab-practice').addEventListener('click', showProblem);
 find('tab-export').addEventListener('click', showExport);
 
@@ -444,6 +459,10 @@ find('cut-stage').addEventListener('pointermove', moveDrag);
 find('cut-stage').addEventListener('pointerup', endDrag);
 find('cut-stage').addEventListener('pointercancel', cancelDrag);
 find('cut-stage').addEventListener('touchmove', stopFlick, { passive: false });
+
+// จอทุกข้อ
+find('overview-practice-button').addEventListener('click', showProblem);
+find('overview-export-button').addEventListener('click', showExport);
 
 // จอฝึกทำ
 find('previous-button').addEventListener('click', () => moveProblem(-1));

@@ -21,6 +21,7 @@
 //     inRow: true,           (ไม่ใส่ก็ได้) เป็นช่องหนึ่งในแถวที่มีหลายข้อ เช่น ตารางเฉลย
 //     covers: [{ x, y, width, height, color }],  (ไม่ใส่ก็ได้) จุดที่ปิดไว้ เช่น [Ans: 5 V]
 //     lead: { page: 4, box: {...} },             (ไม่ใส่ก็ได้) คำสั่งที่ใช้ร่วมกันหลายข้อ
+//     group: '7.5 แบบฝึกหัด',                     (ไม่ใส่ก็ได้) อยู่ในชุดไหน
 //   }
 //   ตัวเลขใน box เป็นสัดส่วนของหน้า 0 = ซ้ายหรือบนสุด, 1 = ขวาหรือล่างสุด
 //
@@ -133,16 +134,32 @@ function pairGroup(questions, answers) {
 
 
 // จัดทุกชิ้นให้เป็นข้อ ๆ
-// ได้ผลแบบนี้: [ { questions: [ชิ้นโจทย์, ...], answers: [ชิ้นเฉลย, ...] }, ... ]
+// ได้ผลแบบนี้: [ { id, number: เลขข้อ, group: ชื่อชุด, questions: [ชิ้นโจทย์, ...], answers: [ชิ้นเฉลย, ...] }, ... ]
 // (โจทย์ส่วนใหญ่มีชิ้นเดียว ถ้ายาวข้ามหน้าจะมีหลายชิ้น)
 function buildProblems(marks, cuts) {
   const pieces = numberPieces(marks, cuts);
   const questions = pieces.filter((piece) => piece.type === 'question');
   const answers = pieces.filter((piece) => piece.type === 'answer');
 
-  return questions.filter((question) => !question.continued).map(({ number }) => ({
+  return questions.filter((question) => !question.continued).map(({ id, number, group }) => ({
+    id: id,
+    number: number,
+    group: group || OTHER_GROUP,
     questions: questions.filter((question) => question.number === number).flatMap(withLead),
     answers: answers.filter((answer) => answer.number === number),
+  }));
+}
+
+
+// ชุดของข้อที่เลือกเอง หรือไม่รู้ว่าอยู่ใต้หัวข้อไหน
+const OTHER_GROUP = 'อื่น ๆ';
+
+// แยกโจทย์เป็นชุด: [ { name: 'ตัวอย่าง', problems: [...] }, ... ] เรียงตามที่เจอในไฟล์
+function groupProblems(problems) {
+  const names = [...new Set(problems.map((problem) => problem.group))];
+  return names.map((name) => ({
+    name: name,
+    problems: problems.filter((problem) => problem.group === name),
   }));
 }
 

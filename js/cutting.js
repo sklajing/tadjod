@@ -3,11 +3,13 @@
 // (ข้อมูล cuts หน้าตาเป็นอย่างไร ดูคำอธิบายด้านบนของ problems.js)
 
 let cutPageNumber = 1;   // กำลังตัดหน้าไหน
+let cutFrom = 'select';  // เปิดจอนี้มาจากจอไหน จะได้กลับไปถูก
 let dragStart = null;    // จุดที่เริ่มลาก (null = ไม่ได้ลากอยู่)
 
 
-// เปิดจอตัดของหน้าที่ต้องการ
-function openCutScreen(pageNumber) {
+// เปิดจอตัดของหน้าที่ต้องการ (from = 'select' หรือ 'overview')
+function openCutScreen(pageNumber, from = 'select') {
+  cutFrom = from;
   cutPageNumber = pageNumber;
   dragStart = null;
   find('cut-draft').hidden = true;
@@ -27,8 +29,12 @@ function openCutScreen(pageNumber) {
 }
 
 
-// กลับไปจอเลือกหน้า โดยเลื่อนไปตรงหน้าที่เพิ่งตัด
+// กลับไปจอที่เปิดมา ถ้าเป็นจอเลือกหน้าให้เลื่อนไปตรงหน้าที่เพิ่งตัด
 function closeCutScreen() {
+  if (cutFrom === 'overview' && buildProblems(marks, cuts).length > 0) {
+    returnToOverview(cutPageNumber);
+    return;
+  }
   showScreen('select');
   find('page-grid').children[cutPageNumber - 1].scrollIntoView({ block: 'center' });
 }
@@ -318,6 +324,7 @@ async function autoCutAll() {
   if (startOver) {
     marks.fill('none');
     cuts = {};
+    skipped = [];
   }
 
   // ปกติเอาแค่โจทย์ ถ้าติ๊ก "เก็บเฉลยด้วย" ถึงจะเก็บเฉลยไว้ใต้กระดาษ
@@ -329,18 +336,20 @@ async function autoCutAll() {
 
   marksChanged();
   if (!find('screen-cut').hidden) updateCutScreen();  // เผื่อผู้ใช้เปิดจอตัดไว้ระหว่างรอ
+  else if (added > 0) showOverview();
 
-  // หน้าที่เป็นรูป เว็บอ่านไม่ได้ ต้องบอกผู้ใช้ จะได้ไม่ตกข้อ
+  // หน้าที่เป็นรูปแล้วเว็บหาโจทย์ไม่เจอ ต้องบอกผู้ใช้ จะได้ไม่ตกข้อ
   const missed = found.imagePages.filter((page) => marks[page - 1] === 'none' && !isCut(cuts, page));
+  const fromPicture = found.imagePages.filter((page) => isCut(cuts, page));
 
   if (added > 0) {
-    const result = `ได้${describe(buildProblems(marks, cuts))} ข้อไหนไม่ตรง กด "แก้กรอบ" ใต้หน้านั้น`;
-    if (missed.length === 0) showMessage(result);
-    else showMessage(`${result} ส่วนหน้า ${missed.join(', ')} เป็นรูป เว็บอ่านไม่ได้ ถ้ามีโจทย์ต้องลากกรอบเอง`, 15000);
-  } else if (!found.hasText) {
-    showMessage('ไฟล์นี้เป็นรูปสแกน เว็บอ่านเลขข้อไม่ได้ ต้องกด "ตัดหลายข้อ" แล้วลากกรอบเอง');
+    const result = `ได้${describe(buildProblems(marks, cuts))} ข้อไหนไม่ต้องการกดที่รูป ข้อไหนตัดไม่ตรงกด "แก้กรอบ"`;
+    const notes = [];
+    if (fromPicture.length > 0) notes.push(`หน้า ${fromPicture.join(', ')} อ่านจากรูป อาจพลาดได้ ช่วยดูอีกที`);
+    if (missed.length > 0) notes.push(`หน้า ${missed.join(', ')} เป็นรูปที่เว็บหาโจทย์ไม่เจอ ถ้ามีโจทย์ต้องลากกรอบเอง`);
+    showMessage([result, ...notes].join(' '), notes.length > 0 ? 15000 : MESSAGE_TIME);
   } else if (missed.length > 0) {
-    showMessage(`หน้า ${missed.join(', ')} เป็นรูป เว็บอ่านเลขข้อไม่ได้ ต้องกด "ตัดหลายข้อ" แล้วลากกรอบเอง`, 15000);
+    showMessage(`หน้า ${missed.join(', ')} เป็นรูปที่เว็บหาเลขข้อไม่เจอ ต้องกด "ตัดหลายข้อ" แล้วลากกรอบเอง`, 15000);
   } else {
     showMessage('ไม่เจอโจทย์เพิ่ม ถ้ามีข้อที่ตกไป กด "ตัดหลายข้อ" แล้วลากกรอบเองได้');
   }
@@ -351,8 +360,9 @@ async function runAutoCut(button, pageMarks) {
   const openedPdf = pdf;
   button.disabled = true;
   try {
-    const found = await findCuts(openedPdf, pageMarks, (pageNumber) => {
-      if (pdf === openedPdf) showMessage(`กำลังอ่านหน้า ${pageNumber} จาก ${openedPdf.numPages}`);
+    const found = await findCuts(openedPdf, pageMarks, (pageNumber, isPicture) => {
+      const detail = isPicture ? ' (เป็นรูป ใช้เวลาหน่อย)' : '';
+      if (pdf === openedPdf) showMessage(`กำลังอ่านหน้า ${pageNumber} จาก ${openedPdf.numPages}${detail}`, 60000);
     });
     return pdf === openedPdf ? found : null;
   } catch (error) {
@@ -377,6 +387,7 @@ function addFoundPieces(pieces) {
     if (piece.inRow) cut.inRow = true;
     if (piece.covers.length > 0) cut.covers = piece.covers;
     if (piece.lead) cut.lead = piece.lead;
+    if (piece.chain.group) cut.group = piece.chain.group;
 
     const ownIds = questionIds.get(piece.chain);
     if (piece.type === 'question' && !piece.continued) {
@@ -410,7 +421,8 @@ function questionChainsFor(answerChain, chains) {
 }
 
 
-// สไลด์ที่ไม่มีเลขข้อ แต่มีบรรทัดที่ขึ้นต้นด้วยคำอย่าง "โจทย์" หรือ "จงหา" ให้ใช้ทั้งหน้าเป็น 1 ข้อ
+// สไลด์ที่ไม่มีเลขข้อ แต่มีบรรทัดที่ขึ้นต้นด้วยคำอย่าง "โจทย์" หรือ "จงหา" หรือมีคำถามกับตัวเลือก
+// ให้ใช้ทั้งหน้าเป็น 1 ข้อ
 function guessWholePages({ pages, pieces }, keepAnswers) {
   for (const page of pages) {
     const untouched = marks[page.number - 1] === 'none' && !isCut(cuts, page.number);
@@ -422,8 +434,21 @@ function guessWholePages({ pages, pieces }, keepAnswers) {
     ));
     if (startsWith(ANSWER_STARTS)) {
       if (keepAnswers) marks[page.number - 1] = 'answer';
-    } else if (startsWith(QUESTION_WORDS)) {
+    } else if (startsWith(QUESTION_WORDS) || hasChoiceQuestion(page)) {
       marks[page.number - 1] = 'question';
     }
   }
+}
+
+// มีคำถาม แล้วตามด้วยตัวเลือกสั้น ๆ 1. 2. 3. 4. ไหม (ถ้ายาว มักเป็นขั้นตอนในเนื้อหา)
+function hasChoiceQuestion(page) {
+  const firstChoice = page.lines.findIndex((line) => readLabel(line.text)?.number === 1);
+  if (firstChoice < 1) return false;
+
+  const question = page.lines.slice(0, firstChoice).map((line) => cleanText(line.text)).join('');
+  const labels = findLabels([{ lines: page.lines, page: page }]);
+  const lines = [...new Set(labels.map((label) => label.line))];
+  const length = lines.map((line) => cleanText(line.text)).join('').length / labels.length;
+  return includesWord(question, ASKING_WORDS) && length <= LONGEST_CHOICE &&
+    [1, 2, 3, 4].every((number) => labels.some((label) => label.number === number));
 }
