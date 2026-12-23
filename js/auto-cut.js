@@ -47,7 +47,26 @@ async function findCuts(pdf, pageMarks, onProgress) {
     if (needed) await measureColumn(pdf, column, samples);
   }
 
-  return { hasText: hasText, pages: pages, pieces: planCuts(columns, chains, sections) };
+  // หน้าที่เป็นรูป ไม่มีตัวหนังสือให้อ่าน (หน้าว่างไม่นับ)
+  const imagePages = [];
+  for (const page of pages.filter((item) => hasText && countLetters(item) < 40)) {
+    const ink = await readInk(pdf, page.number, []);
+    const isText = (y) => page.lines.some((line) => y > line.y - line.size * 1.3 && y < line.y + line.size * 0.6);
+    const rows = Array.from({ length: 70 }, (_, i) => page.height * (0.15 + i / 100));
+    const imageRows = rows.filter((y) => !isText(y) && ink.hasInk(y, 0, page.width));
+    if (imageRows.length >= 10) imagePages.push(page.number);
+  }
+
+  return {
+    hasText: hasText,
+    pages: pages,
+    imagePages: imagePages,
+    pieces: planCuts(columns, chains, sections),
+  };
+}
+
+function countLetters(page) {
+  return page.lines.map((line) => line.text.replace(/[^a-zก-๙]/gi, '')).join('').length;
 }
 
 
@@ -61,7 +80,10 @@ function splitIntoColumns(pages) {
       .filter((line) => !edgeLines.includes(line))
       .flatMap((line) => line.parts);
 
-    for (const lines of splitLines(parts, page)) {
+    const columnsOfPage = splitLines(parts, page);
+    for (const lines of columnsOfPage) {
+      // ขอบซ้ายของตัวหนังสือ หนังสือที่เย็บเล่มหน้าคู่กับหน้าคี่จะไม่เท่ากัน
+      const marginLines = columnsOfPage.length === 1 ? page.lines : lines;
       columns.push({
         index: columns.length,
         page: page,
@@ -69,6 +91,7 @@ function splitIntoColumns(pages) {
         // หน้าเดียวหลายคอลัมน์ ต้องรู้ว่าคอลัมน์นี้กว้างจากไหนถึงไหน
         left: lines.left,
         right: lines.right,
+        margin: Math.min(...marginLines.map((line) => line.x)),
         header: edgeLines.filter((line) => line.y < page.height / 2),
         footer: edgeLines.filter((line) => line.y > page.height / 2),
       });
@@ -81,7 +104,7 @@ function splitIntoColumns(pages) {
 // (ไม่ใช้ครึ่งหนึ่ง เพราะหนังสือมักมีหัวกระดาษหน้าคู่กับหน้าคี่ไม่เหมือนกัน)
 function isPageEdge(line, page, pages) {
   const nearEdge = line.y < page.height * 0.15 || line.y > page.height * 0.88;
-  if (!nearEdge) return false;
+  if (!nearEdge || isBareHeading(line.text)) return false;
   if (/[._…]{8}/.test(line.text) && line.y < page.height / 2) return true;  // ช่องกรอก "ชื่อ........"
   if (pages.length < 3) return false;
 
@@ -148,7 +171,7 @@ function isSlide(page) {
 //   "1. ..."  "1) ..."  "(1) ..."  "* 1. ..."  "2.10 ..."  "ข้อ 3 ..."  "Ex. 4 ..."  "ตัวอย่าง 3.2. ..."
 // (คำที่นำหน้าเลขได้ อยู่ที่ LABEL_WORDS ใน settings.js)
 function readLabel(text) {
-  if (/(\.\s?){8}/.test(text)) return null;  // จุดไข่ปลาในสารบัญ
+  if (/(\.\s?){8}\s*\d+\s*$/.test(text)) return null;  // สารบัญ: จุดไข่ปลาแล้วจบด้วยเลขหน้า
 
   const withWord = text.match(LABEL_WITH_WORD);
   if (withWord) {
@@ -184,7 +207,7 @@ function findLabels(columns) {
     for (const line of column.lines) {
       const place = { y: line.y, size: line.size, column: column, line: line };
 
-      const first = readLabel(line.text);
+      const first = readLabel(line.text) || readBareNumber(line, column);
       if (first) labels.push({ ...place, ...first, x: line.x, startsLine: true });
 
       // เลขที่อยู่กลางบรรทัด เช่น "1. 5 เมตร      2. 10 เมตร" ต้องมีที่ว่างข้างหน้าพอสมควร
@@ -202,6 +225,19 @@ function findLabels(columns) {
   return labels;
 }
 
+// เลขข้อที่ลืมใส่จุด เช่น "3 กำหนดให้..." นับเฉพาะเมื่อหน้านี้มี "4." ย่อหน้าเท่ากันอยู่ข้างล่าง
+function readBareNumber(line, column) {
+  const match = line.text.match(/^(\d{1,2})\s+[ก-๙a-z]{2}/i);
+  if (!match) return null;
+
+  const number = Number(match[1]);
+  const hasNext = column.lines.some((other) => {
+    const label = other.y > line.y && Math.abs(other.x - line.x) < line.size * 0.3 && readLabel(other.text);
+    return label && !label.word && !label.prefix && label.number === number + 1;
+  });
+  return hasNext ? makeLabel('', match[1]) : null;
+}
+
 function buildChains(labels) {
   const chains = [];
   let open = [];  // ชุดที่ยังต่อเลขได้ ตัวท้ายสุดคือชุดล่าสุด
@@ -210,10 +246,14 @@ function buildChains(labels) {
     // เจอเลขที่ย่อหน้าน้อยกว่า แปลว่าชุดที่ย่อหน้าลึกกว่าจบไปแล้ว
     // (ชุดที่มีคำนำหน้า เช่น "ตัวอย่าง 3.1" ต่อได้ตลอด ไม่ว่าจะมีอะไรคั่น)
     if (label.startsLine && !label.word) {
-      open = open.filter((chain) => chain.word || sameIndent(chain, label) || chain.x < indentOf(label));
+      open = open.filter((chain) => (
+        chain.word || sameIndent(chain, label) || chain.x < indentOf(label) || canContinue(chain, label)
+      ));
     }
 
     const chain = open.findLast((other) => canContinue(other, label));
+    if (!chain && isRepeated(label, chains)) continue;
+
     if (chain) {
       chain.labels.push(label);
       const position = open.indexOf(chain);
@@ -239,6 +279,9 @@ function canContinue(chain, label) {
   const nextNumber = label.word === chain.word && label.prefix === chain.prefix && label.number === last.number + 1;
   if (!nextNumber) return false;
   if (label.word && !isAnswerTable(label)) return true;
+
+  // เลขอย่าง 1.13 ที่ต่อจาก 1.12 ในหน้าก่อน แทบไม่บังเอิญ ไม่ต้องดูย่อหน้า
+  if (label.prefix && label.startsLine && label.column.index === last.column.index + 1) return true;
   return label.startsLine ? sameIndent(chain, label) : last.line === label.line;
 }
 
@@ -247,13 +290,40 @@ function isAnswerTable(label) {
   return /^\S*\s*\d+\s*=/.test(label.line.text);
 }
 
-// แค่พูดถึงข้อเก่า ไม่ใช่โจทย์ เช่น บรรทัดที่ขึ้นต้นว่า "ตัวอย่าง 3.1 ที่กำหนดให้..."
+// แค่พูดถึงข้อเก่า ไม่ใช่โจทย์ เช่น "...ในตัวอย่าง 3.4 ที่กำหนดให้..."
+// (ถ้าเป็นเลข 1 อาจเป็นการเริ่มชุดใหม่ ต้องรอดูว่ามีข้อ 2 ตามมาไหม ที่ isMention)
+function isRepeated(label, chains) {
+  // บางไฟล์มีข้อความเดียวกันซ้อนกันหลายชั้น ตาเห็นแค่ชั้นเดียว
+  const isCopy = (other) => (
+    other.column === label.column && other.number === label.number && other.prefix === label.prefix &&
+    other.startsLine && label.startsLine && label.line.text.length > 12 &&
+    other.line.text.slice(0, 12) === label.line.text.slice(0, 12)
+  );
+  if (chains.some((chain) => chain.labels.some(isCopy))) return true;
+
+  return Boolean(label.word) && label.number > 1 && chains.some((chain) => (
+    chain.word === label.word && chain.prefix === label.prefix &&
+    chain.labels.some((item) => item.number === label.number)
+  ));
+}
+
+// ชุดที่มีเลขเดียว และเลขนั้นซ้ำกับชุดก่อน หรือเป็นจำนวนธรรมดา เช่น "ตัวอย่าง 100 คน"
 function isMention(chain, chains) {
   const label = chain.labels[0];
-  return Boolean(chain.word) && chain.labels.length === 1 && chains.some((other) => (
-    other !== chain && other.word === chain.word && other.prefix === chain.prefix &&
-    isBefore(other.labels[0], label) && other.labels.some((item) => item.number === label.number)
-  ));
+  if (!chain.word || chain.labels.length > 1) return false;
+
+  // "...in Exercise 1.12 have..." ที่ข้อ 1.12 มีอยู่แล้ว
+  const isInSentence = !label.startsLine && label.number > 1;
+  if (isInSentence && chains.some((other) => other !== chain && other.prefix === chain.prefix &&
+    other.labels.some((item) => item.number === label.number))) return true;
+
+  return chains.some((other) => {
+    if (other === chain || other.word !== chain.word) return false;
+    const isAmount = !chain.prefix && other.prefix && other.labels.length > 1;
+    const isOld = other.prefix === chain.prefix && isBefore(other.labels[0], label) &&
+      other.labels.some((item) => item.number === label.number);
+    return isAmount || isOld;
+  });
 }
 
 function indentOf(label) {
@@ -264,7 +334,15 @@ function indentOf(label) {
 function sameIndent(chain, label) {
   const last = chain.labels[chain.labels.length - 1];
   const nextSlide = isSlide(label.column.page) && last.column !== label.column;
-  return nextSlide || Math.abs(chain.x - indentOf(label)) < label.size * 0.6;
+  const isClose = (a, b) => Math.abs(a - b) < label.size * 0.6;
+  const underLast = last.column === label.column && isClose(last.x, label.x);
+  return nextSlide || underLast || isClose(chain.x, indentOf(label)) ||
+    isClose(fromMargin(chain.labels[0].x, chain.labels[0]), fromMargin(label.x, label));
+}
+
+// ระยะจากขอบซ้ายของตัวหนังสือในหน้านั้น
+function fromMargin(x, label) {
+  return x - label.column.margin;
 }
 
 function isBefore(a, b) {
@@ -277,11 +355,11 @@ function isBefore(a, b) {
 
 // ได้ 2 อย่าง: chains = ชุดที่เป็นโจทย์หรือเฉลย, sections = ชุดของหัวข้อหรือเนื้อหา
 function findChains(columns, pageMarks) {
-  let chains = buildChains(findLabels(columns));
+  let chains = buildChains(findLabels(columns)).filter((chain, i, all) => !isCaption(chain, all));
 
   // "แบบฝึกหัด 2.1" ที่มีข้อ 1. 2. 3. อยู่ข้างใน เป็นหัวข้อ ไม่ใช่ข้อ
   for (const chain of chains) chain.inner = chains.filter((other) => isBetween(other, chain));
-  chains = chains.filter((chain) => !(isExerciseWord(chain.word) && hasLongList(chain, chains)));
+  chains = chains.filter((chain) => !(isExerciseWord(chain.word) && hasLongList(chain, chains, columns)));
 
   for (const chain of chains) {
     chain.heading = findHeading(chain);
@@ -289,11 +367,18 @@ function findChains(columns, pageMarks) {
     chain.parent = findParent(chain, chains);  // เช่น ชุด 2.1 2.2 2.3 มี parent เป็นชุด 1. 2. 3.
   }
 
+  // ถ้าเป็นหัวข้อจริง หัวข้ออื่นในชุดเดียวกันก็ควรมีข้ออยู่ข้างในด้วย
+  for (const chain of chains) {
+    const children = chains.filter((other) => other.parent === chain);
+    if (children.length < chain.labels.length / 3) children.forEach((child) => { child.parent = null; });
+  }
+
   const mainChains = chains.filter((chain) => !chains.some((other) => isInside(chain, other)));
   for (const chain of mainChains) {
-    const isSection = mainChains.some((other) => other.parent === chain || (
+    const isSection = mainChains.some((other) => other.parent === chain || isHeadingOf(chain, other) || (
       other.word && !chain.word && chain.inner.includes(other)
-    )) || (!chain.word && mainChains.some((other) => other.word && isAround(chain, other)));
+    )) || (!chain.word && mainChains.some((other) => other.word && isAround(chain, other)))
+      || isTopicBetweenExamples(chain, mainChains);
     chain.isSection = isSection;
     chain.hasChoices = countChoices(chain, columns) >= chain.labels.length / 2;
     chain.type = isSection ? null : guessChainType(chain, columns);
@@ -305,6 +390,16 @@ function findChains(columns, pageMarks) {
     const questions = sisters.filter((other) => other.type === 'question');
     if (questions.length >= sisters.length / 3) chain.type = 'question';
   }
+
+  // เลขต่อจากชุดโจทย์ก่อนหน้า แต่ข้ามไปบ้าง (ข้อที่หายไปอาจเป็นรูป) เช่น 1-5 แล้วต่อด้วย 10-13
+  mainChains.forEach((chain, i) => {
+    const before = mainChains.slice(0, i).findLast((other) => !other.word && !other.prefix && !other.isSection);
+    if (chain.type || chain.isSection || chain.word || chain.prefix || !before) return;
+    const last = before.labels[before.labels.length - 1];
+    const first = chain.labels[0];
+    const isNear = first.column.index - last.column.index <= 3;
+    if (before.type === 'question' && isNear && first.number > last.number) chain.type = 'question';
+  });
 
   // หน้าที่ผู้ใช้เลือกไว้แล้ว ให้เชื่อผู้ใช้
   const pageOf = (chain) => chain.labels[0].column.page.number;
@@ -327,17 +422,38 @@ function findChains(columns, pageMarks) {
   };
 }
 
+// ป้ายใต้รูป เช่น "ข้อ 4      ข้อ 5" ที่ข้อ 4. กับ 5. อยู่ข้างบนแล้ว
+function isCaption(chain, chains) {
+  return Boolean(chain.word) && chain.labels.every((label) => {
+    const isBare = readLabel(label.line.text) && !cleanText(label.line.text).replaceAll(chain.word, '').match(/[^\d.]/);
+    return isBare && chains.some((other) => !other.word && other.labels.some((item) => (
+      item.column === label.column && item.number === label.number && item.y < label.y
+    )));
+  });
+}
+
+// หัวข้อย่อยของเนื้อหา เช่น "4.3.1 ..." ที่แทรกอยู่ระหว่าง "ตัวอย่าง 4.12" กับ "ตัวอย่าง 4.13"
+function isTopicBetweenExamples(chain, chains) {
+  return Boolean(chain.prefix) && !chain.word && !chain.heading &&
+    chains.some((other) => other.word && isAround(other, chain));
+}
+
+// ใน chain มี "7.5 แบบฝึกหัด" ที่เป็นหัวข้อของ other ไหม
+function isHeadingOf(chain, other) {
+  return Boolean(other.heading) && chain.labels.some((label) => label.line === other.heading.line);
+}
+
 function isExerciseWord(word) {
   return EXERCISE_WORDS.some((item) => cleanText(item) === word);
 }
 
 // ชุดนี้มีรายการ 1. 2. 3. อยู่ข้างใน หรืออยู่ต่อจากข้อสุดท้ายไหม
-function hasLongList(chain, chains) {
+function hasLongList(chain, chains, columns) {
   const last = chain.labels[chain.labels.length - 1];
-  return chains.some((other) => !other.word && other.labels.length >= 2 && (
+  return chains.some((other) => !other.word && other.labels.length >= 2 && other.prefix !== chain.prefix && (
     chain.inner.includes(other) ||
     (isBefore(last, other.labels[0]) && other.labels[0].column.index - last.column.index <= 1)
-  ));
+  ) && !linesBetween(columns, last, other.labels[0]).some((line) => startsWithAnswer(line.text)));
 }
 
 // chain ครอบ other อยู่ไหม (เริ่มก่อน แล้วยังมีข้อหลังจาก other เริ่ม)
@@ -358,14 +474,19 @@ function findParent(chain, chains) {
     .flatMap((other) => other.labels)
     .filter((other) => fullNumber(other) === chain.prefix && isBefore(other, first))
     .sort((a, b) => (isBefore(a, b) ? 1 : -1))[0];
-  if (!label || first.x >= textStart(label) - 2) return null;
+  if (!label) return null;
+
+  // เลข 2 หลักยื่นไปทางซ้ายนิดหน่อย เลยยอมให้คลาดได้
+  const start = textStart(label) - first.size * 0.6;
+  const isIndented = first.x >= start || fromMargin(first.x, first) >= fromMargin(start, label);
+  if (isIndented) return null;
   return chains.find((other) => other.labels.includes(label));
 }
 
 // ตำแหน่งที่เนื้อความเริ่ม หลังเลขข้อ
 function textStart(label) {
   const { text, letters } = label.line;
-  const afterNumber = text.search(/[.)]\s*[^\s.)\d]/) + 1;
+  const afterNumber = text.match(/^[*•]?\s*\(?\s*[\d.]*\s*[.)]?/)[0].length;
   const letter = letters.slice(afterNumber).find((item) => item.char !== ' ');
   return letter ? letter.x : label.x;
 }
@@ -390,7 +511,12 @@ function isBetween(child, parent) {
 
 // ชุด child เป็นตัวเลือกหรือข้อย่อยของ parent ไหม
 function isInside(child, parent) {
-  if (child === parent || child.word || child.parent) return false;
+  if (child === parent || child.parent) return false;
+  if (child.word) {
+    // "ข้อ 1" "ข้อ 2" ที่อยู่ในเนื้อหาระหว่างตัวอย่าง มักเป็นบทพิสูจน์หรือคำอธิบาย
+    return child.word === cleanText('ข้อ') && isPartOfExample(child) &&
+      Boolean(parent.word) && !isExerciseWord(parent.word) && parent.inner.includes(child);
+  }
   if (parent.inner.includes(child)) {
     if (parent.word) return isPartOfExample(child);
     return !(child.heading && child.labels.length > 5) && child.x > parent.x - child.labels[0].size * 0.6;
@@ -420,7 +546,7 @@ function findHeading(chain) {
   for (let i = position - 1; i >= 0; i--) {
     const above = column.lines[i];
     const label = readLabel(above.text);
-    if (label && !label.word) return null;
+    if (label && !label.word && !isNumberedHeading(above.text)) return null;
 
     // คำว่าเฉลยต้องอยู่ใกล้ ๆ ข้อแรก ไกลกว่านั้นมักเป็นคำอธิบายวิธีใช้
     const type = headingType(above.text);
@@ -434,9 +560,29 @@ function findHeading(chain) {
 function headingType(text) {
   const clean = removeIgnoredWords(cleanText(text));
   if (clean.length > LONGEST_HEADING) return null;
-  if (includesWord(clean, ANSWER_WORDS)) return 'answer';
-  if (includesWord(clean, QUESTION_HEADINGS)) return 'question';
+
+  // คำอยู่กลางประโยคยาว ๆ มักเป็นคำอธิบาย ไม่ใช่หัวข้อ
+  const isShort = clean.length <= LONGEST_OTHER_HEADING && !clean.endsWith('.');
+  const isHeading = (words) => includesWord(clean, words) && (isShort || startsWithWord(clean, words));
+  if (isHeading(ANSWER_WORDS)) return 'answer';
+  if (isHeading(QUESTION_HEADINGS)) return 'question';
   return null;
+}
+
+// ขึ้นต้นด้วยคำไหนในรายการไหม (ยอมให้มีเลขหัวข้อนำหน้า เช่น "7.5 แบบฝึกหัด")
+function startsWithWord(clean, words) {
+  const name = clean.replace(/^[\d.)(]+/, '');
+  return words.some((word) => name.startsWith(cleanText(word)));
+}
+
+// บรรทัดที่มีแค่ชื่อหัวข้อคำเดียว เช่น "โจทย์" หรือ "เฉลย"
+function isBareHeading(text) {
+  return [...QUESTION_HEADINGS, ...ANSWER_WORDS].some((word) => cleanText(word) === cleanText(text));
+}
+
+// หัวข้อที่มีเลขนำหน้า เช่น "7.5 แบบฝึกหัด"
+function isNumberedHeading(text) {
+  return headingType(text) === 'question' && startsWithWord(cleanText(text), QUESTION_HEADINGS);
 }
 
 function guessChainType(chain, columns) {
@@ -561,6 +707,9 @@ function planProblem(columns, chain, label, stops) {
   }
 
   const pieces = [];
+  if (sides.answerLeft) {
+    pieces.push({ ...spans[0], left: sides.answerLeft, right: label.column.right, type: 'answer' });
+  }
   let type = chain.type;
   for (const span of spans) {
     const answerTop = (type === 'question') ? findAnswerInside(span, label) : null;
@@ -659,6 +808,15 @@ function findSides(chain, label, stops) {
       .filter((stop) => stop.x > label.x && Math.abs(stop.y - label.y) < label.size)
       .map((stop) => stop.x - gap);
     const nextLeft = Math.min(right, ...nextTo);
+
+    // "แบบฝึกหัด 1" ที่เป็นชื่อสไลด์อยู่ตรงกลาง โจทย์ข้างล่างกว้างเต็มหน้า
+    const answerLeft = findAnswerBeside(label, nextLeft);
+    if (answerLeft && chain.type === 'question') {
+      return { left: Math.max(left, label.x - gap), right: answerLeft, inRow: false, answerLeft: answerLeft };
+    }
+    const isAlone = !stops.some((stop) => stop.word && stop.column === label.column && stop.line !== label.line);
+    const isTitle = label.column.lines.some((line) => line.y > label.y && line.x < label.x - label.size * 2);
+    if (isAlone && (isTitle || isExerciseWord(chain.word)) && nextTo.length === 0) return { left: left, right: right, inRow: false };
     return { left: Math.max(left, label.x - gap), right: skipDivider(label, nextLeft), inRow: false };
   }
 
@@ -669,6 +827,17 @@ function findSides(chain, label, stops) {
   const next = row[row.indexOf(label) + 1];
   const lineEnd = Math.min(right, label.line.right + gap);
   return { left: label.x - gap, right: next ? next.x - gap : lineEnd, inRow: true };
+}
+
+// สไลด์ที่มีรูปโจทย์อยู่ซ้าย แล้ว "วิธีทำ" อยู่ขวา: ได้ขอบซ้ายของวิธีทำ
+function findAnswerBeside(label, right) {
+  const starts = label.column.lines
+    .filter((line) => line.y > label.y - label.size)
+    .flatMap((line) => line.parts)
+    .filter((part) => part.x > label.x + label.size * 4 && part.x < right)
+    .filter((part) => startsWithAnswer(part.text))
+    .map((part) => part.x - label.size * 0.5);
+  return starts.length > 0 ? Math.min(...starts) : null;
 }
 
 // ถ้ามีเส้นแนวตั้งคั่นระหว่างคอลัมน์ ให้ขอบขวาอยู่ก่อนถึงเส้น
@@ -730,22 +899,21 @@ function findCovers(piece) {
   for (const line of column.lines) {
     if (line.y < piece.top || line.y > piece.bottom) continue;
 
-    let start = line.text.search(INLINE_ANSWER);
-    if (unfinished) start = 0;
-    if (start < 0) continue;
+    const starts = unfinished ? [0] : findAnswerStarts(line, piece);
+    for (const start of starts) {
+      const close = line.text.slice(start).search(/[\])]/);
+      const hasBracket = unfinished || /[[(]/.test(line.text[start]);
+      const end = (hasBracket && close >= 0) ? start + close + 1 : line.text.length;
+      unfinished = hasBracket && close < 0 && !unfinished;  // ต่อไปได้อีกแค่บรรทัดเดียว
 
-    const close = line.text.slice(start).search(/[\])]/);
-    const hasBracket = unfinished || /[[(]/.test(line.text[start]);
-    const end = (hasBracket && close >= 0) ? start + close + 1 : line.text.length;
-    unfinished = hasBracket && close < 0 && !unfinished;  // ต่อไปได้อีกแค่บรรทัดเดียว
-
-    const next = line.letters[end];
-    covers.push(makeCover(piece, {
-      left: line.letters[start].x - 1,
-      right: next ? next.x : Math.min(piece.right, line.right + line.size * 0.3),
-      y: line.y,
-      size: line.size,
-    }));
+      const next = line.letters[end];
+      covers.push(makeCover(piece, {
+        left: line.letters[start].x - 1,
+        right: next ? next.x : Math.min(piece.right, line.right + line.size * 0.3),
+        y: line.y,
+        size: line.size,
+      }));
+    }
   }
 
   // ท้ายกระดาษ (เช่น ชื่อไฟล์ เลขหน้า) ที่ติดมาในข้อ เพราะมีรูปอยู่ข้าง ๆ
@@ -755,6 +923,26 @@ function findCovers(piece) {
     covers.push(makeCover(piece, { left: line.x - 1, right: line.right + 1, y: line.y, size: line.size }));
   }
   return covers;
+}
+
+// เฉลยเริ่มที่ตัวอักษรตัวที่เท่าไรของบรรทัด: "[Ans: ...]" หรือวงเล็บสีสดท้ายโจทย์สีดำ เช่น (4.74 Hz) สีแดง
+function findAnswerStarts(line, piece) {
+  const inline = line.text.search(INLINE_ANSWER);
+  if (inline >= 0) return [inline];
+
+  const { ink, lines } = piece.column;
+  const isColorful = (letters, { y, size }) => letters.length > 1 && ink.isColorful({
+    left: letters[0].x,
+    right: letters[letters.length - 1].x,
+    top: y - size * 0.6,
+    bottom: y,
+  });
+  const firstLine = lines.find((other) => other.y >= piece.top);
+  if (isColorful(firstLine.letters.slice(4, 14), firstLine)) return [];  // โจทย์ก็มีสี แยกไม่ออก
+
+  return [...line.text.matchAll(/[[(][^\])]*[\dก-๙a-z][^\])]*[\])]?/gi)]
+    .filter((match) => isColorful(line.letters.slice(match.index, match.index + match[0].length), line))
+    .map((match) => match.index);
 }
 
 // ขยายที่ปิดขึ้นและลงจนพ้นตัวหนังสือ เผื่อเฉลยเป็นเศษส่วน
@@ -779,9 +967,11 @@ async function measureColumn(pdf, column, samples) {
   column.top = Math.max(0, ...header.map((line) => line.y + line.size * 0.5));
   column.bottom = page.height;
 
-  // ข้ามเส้นใต้หัวกระดาษ (ถ้ามี)
+  // ข้ามเส้นใต้หัวกระดาษ (ถ้ามี) แต่ต้องไม่เลยบรรทัดแรกของเนื้อหา
+  const firstLine = column.lines[0];
+  const limit = firstLine ? firstLine.y - firstLine.size * 1.2 : page.height;
   for (const line of header) {
-    for (let y = line.y + line.size * 0.5; y < line.y + line.size * 1.5; y += 1) {
+    for (let y = line.y + line.size * 0.5; y < Math.min(line.y + line.size * 1.5, limit); y += 1) {
       if (y >= column.top && hasInk({ column: column }, y)) column.top = y + 2;
     }
   }
@@ -811,7 +1001,11 @@ function findTop(place) {
     blank = hasInk(place, top) ? 0 : blank + 1;
     if (blank >= enoughSpace) return top;
   }
-  return Math.max(column.top, y - size * 1.3);
+
+  // บรรทัดชิดกันจนไม่มีแถวว่าง: ตัดใต้ตัวหนังสือของบรรทัดก่อนหน้า
+  const above = column.lines.findLast((line) => line.y < y - size * 0.8);
+  const underAbove = above ? Math.min(above.y + above.size * 0.35, y - size * 0.7) : 0;
+  return Math.max(column.top, y - size * 1.3, underAbove);
 }
 
 // ตัดที่ว่างด้านบนทิ้ง ส่วนที่ต่อจากหน้าก่อนจะได้ชิดกัน

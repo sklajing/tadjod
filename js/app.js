@@ -45,11 +45,11 @@ function showScreen(name) {
 
 // แสดงข้อความด้านล่างจอ แล้วซ่อนเอง
 let messageTimer = null;
-function showMessage(text) {
+function showMessage(text, time = MESSAGE_TIME) {
   find('message').textContent = text;
   find('message').hidden = false;
   clearTimeout(messageTimer);
-  messageTimer = setTimeout(() => { find('message').hidden = true; }, MESSAGE_TIME);
+  messageTimer = setTimeout(() => { find('message').hidden = true; }, time);
 }
 
 

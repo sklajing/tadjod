@@ -157,6 +157,19 @@ async function readInk(pdf, pageNumber, samples) {
       return brightest - darkest > 40;
     },
 
+    // ในช่องนี้มีสีสดไหม เช่น ตัวหนังสือสีแดง (ดำ เทา ขาว ไม่นับ)
+    isColorful({ left, right, top, bottom }) {
+      let count = 0;
+      for (let y = clamp(top, height); y <= clamp(bottom, height); y++) {
+        for (let x = clamp(left, width); x <= clamp(right, width); x++) {
+          const i = (y * width + x) * 4;
+          const parts = [colors[i], colors[i + 1], colors[i + 2]];
+          if (Math.max(...parts) - Math.min(...parts) > 90) count++;
+        }
+      }
+      return count > 5;
+    },
+
     // สีของจุดนี้ เป็น [แดง, เขียว, น้ำเงิน]
     colorAt(x, y) {
       const i = (clamp(y, height) * width + clamp(x, width)) * 4;

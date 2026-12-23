@@ -247,8 +247,18 @@ function cleanText(text) {
 }
 
 
+// PowerPoint บางไฟล์เก็บ ว ศ ษ ส ห เป็นตัวต่างชาติ เช่น "แบบฝึกĀัด" ต้องแปลงกลับก่อนเทียบคำ
+function fixBrokenLetters(text) {
+  if (!/[\u0E01-\u0E4E]/.test(text)) return text;  // ไม่มีตัวไทยเลย อาจเป็นภาษาต่างชาติจริง ๆ
+  const letters = { ü: 'ว', ý: 'ศ', þ: 'ษ', ÿ: 'ส', Ā: 'ห' };
+  return text.replace(/[üýþÿĀ]/g, (letter) => letters[letter]);
+}
+
 // ตัดสระบน สระล่าง และวรรณยุกต์ออก เช่น "โจทย์" > "โจทย"
 // เพราะ PDF หลายไฟล์เก็บตัวพวกนี้เป็นรหัสแปลก ๆ (ช่วง F700-F71A) เทียบคำตรง ๆ แล้วไม่เจอ
 function removeThaiMarks(text) {
-  return text.normalize('NFKC').replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E\uF700-\uF71A]/g, '');
+  const marks = '[\\u0E31\\u0E34-\\u0E3A\\u0E47-\\u0E4E\\uF700-\\uF71A]';
+  return fixBrokenLetters(text).normalize('NFKC')
+    .replace(new RegExp(`เฉล${marks}+ย`, 'g'), 'เฉล-ย')  // "เฉลี่ย" ตัดสระแล้วจะเหมือน "เฉลย"
+    .replace(new RegExp(marks, 'g'), '');
 }

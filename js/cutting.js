@@ -56,7 +56,6 @@ function updateCutScreen() {
     }
   }
 
-  find('auto-cut-button').disabled = pieces.length > 0;
   find('clear-cut-button').disabled = pieces.length === 0;
 }
 
@@ -287,17 +286,22 @@ function stopFlick(event) {
 async function autoCutPage() {
   const pageNumber = cutPageNumber;
   const type = selectedCutType();
+  const hasOld = isCut(cuts, pageNumber);
+  if (hasOld && !await askToConfirm('หน้านี้มีกรอบอยู่แล้ว ลบกรอบเดิมแล้วให้เว็บตัดใหม่ไหม?')) return;
+
   const pageMarks = [...marks];
   pageMarks[pageNumber - 1] = type;
 
   const found = await runAutoCut(find('auto-cut-button'), pageMarks);
-  if (!found || pageNumber !== cutPageNumber || isCut(cuts, pageNumber)) return;
+  if (!found || pageNumber !== cutPageNumber) return;
+  if (!hasOld && isCut(cuts, pageNumber)) return;   // ผู้ใช้ลากกรอบเองระหว่างรอ
 
   const pieces = found.pieces.filter((piece) => piece.page === pageNumber && piece.type === type);
   if (pieces.length === 0) {
     showMessage('ไม่เจอเลขข้อในหน้านี้ ลากกรอบเองได้เลย');
     return;
   }
+  delete cuts[pageNumber];
   addFoundPieces(pieces);
   cutsChanged();
   showMessage(`ตัดให้ ${pieces.length} กรอบ กรอบไหนไม่ตรง กดลบแล้วลากใหม่ได้`);
@@ -326,10 +330,17 @@ async function autoCutAll() {
   marksChanged();
   if (!find('screen-cut').hidden) updateCutScreen();  // เผื่อผู้ใช้เปิดจอตัดไว้ระหว่างรอ
 
+  // หน้าที่เป็นรูป เว็บอ่านไม่ได้ ต้องบอกผู้ใช้ จะได้ไม่ตกข้อ
+  const missed = found.imagePages.filter((page) => marks[page - 1] === 'none' && !isCut(cuts, page));
+
   if (added > 0) {
-    showMessage(`ได้${describe(buildProblems(marks, cuts))} ข้อไหนไม่ตรง กด "แก้กรอบ" ใต้หน้านั้น`);
+    const result = `ได้${describe(buildProblems(marks, cuts))} ข้อไหนไม่ตรง กด "แก้กรอบ" ใต้หน้านั้น`;
+    if (missed.length === 0) showMessage(result);
+    else showMessage(`${result} ส่วนหน้า ${missed.join(', ')} เป็นรูป เว็บอ่านไม่ได้ ถ้ามีโจทย์ต้องลากกรอบเอง`, 15000);
   } else if (!found.hasText) {
     showMessage('ไฟล์นี้เป็นรูปสแกน เว็บอ่านเลขข้อไม่ได้ ต้องกด "ตัดหลายข้อ" แล้วลากกรอบเอง');
+  } else if (missed.length > 0) {
+    showMessage(`หน้า ${missed.join(', ')} เป็นรูป เว็บอ่านเลขข้อไม่ได้ ต้องกด "ตัดหลายข้อ" แล้วลากกรอบเอง`, 15000);
   } else {
     showMessage('ไม่เจอโจทย์เพิ่ม ถ้ามีข้อที่ตกไป กด "ตัดหลายข้อ" แล้วลากกรอบเองได้');
   }
