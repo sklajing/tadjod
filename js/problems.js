@@ -162,7 +162,8 @@ function pieceLabel(piece) {
 }
 
 
-// เรียงชิ้นสำหรับทำ PDF ชุดใหม่ ตามแบบที่ผู้ใช้เลือก
+// จัดหน้าสำหรับทำ PDF ชุดใหม่ ตามแบบที่ผู้ใช้เลือก
+// ได้ผลแบบนี้: [ [ชิ้น], [ชิ้น, ชิ้น], ... ]  1 กลุ่ม = 1 หน้า โจทย์ที่ยาวข้ามหน้าจึงอยู่หน้าเดียวกัน
 function piecesForExport(problems, exportType) {
   // คำสั่งที่ใช้ร่วมกันหลายข้อ ใส่แค่ครั้งเดียวก่อนข้อแรกของกลุ่ม
   const seen = new Set();
@@ -172,19 +173,20 @@ function piecesForExport(problems, exportType) {
     seen.add(key);
     return !repeated;
   };
-  const groups = problems.map(({ questions, answers }) => ({ questions: questions.filter(isNew), answers }));
-
-  const questions = groups.flatMap((problem) => problem.questions);
+  const questions = problems.map((problem) => problem.questions.filter(isNew));
   const answers = problems.flatMap((problem) => problem.answers);
 
   if (exportType === 'questions') {
     return questions;
   }
   if (exportType === 'answers-last') {
-    return [...questions, ...joinRows(answers)];
+    return [...questions, ...joinRows(answers).map((answer) => [answer])];
   }
   // 'answers-after-each'
-  return groups.flatMap((problem) => [...problem.questions, ...problem.answers]);
+  return problems.flatMap((problem, i) => [
+    questions[i],
+    ...problem.answers.map((answer) => [answer]),
+  ]);
 }
 
 

@@ -381,13 +381,13 @@ function showExport() {
 async function exportPdf() {
   const button = find('download-button');
   const exportType = document.querySelector('input[name="export-type"]:checked').value;
-  const pieces = piecesForExport(buildProblems(marks, cuts), exportType);
+  const groups = piecesForExport(buildProblems(marks, cuts), exportType);
   button.disabled = true;
 
   try {
-    const newBytes = await createPdf(pdf, fileBytes, pieces);
+    const newBytes = await createPdf(pdf, fileBytes, groups);
     const saved = await downloadPdf(newBytes, fileName.replace(/\.pdf$/i, '') + '-โจทย์.pdf');
-    showMessage(saved ? `โหลดแล้ว ${pieces.length} หน้า` : 'ยังไม่ได้บันทึกไฟล์ กดโหลดอีกครั้งได้');
+    showMessage(saved ? 'โหลดแล้ว' : 'ยังไม่ได้บันทึกไฟล์ กดโหลดอีกครั้งได้');
   } catch (error) {
     console.error(error);
     showMessage('ไฟล์นี้ถูกป้องกันไว้ สร้าง PDF ใหม่ไม่ได้ แต่ยังฝึกทำในเว็บได้');

@@ -166,34 +166,87 @@ async function readInk(pdf, pageNumber, samples) {
 }
 
 
-// สร้าง PDF ใหม่ โดย 1 ชิ้น = 1 หน้า
-async function createPdf(pdf, bytes, pieces) {
+// สร้าง PDF ใหม่ โดย 1 กลุ่ม = 1 หน้า (groups มาจาก piecesForExport ใน problems.js)
+async function createPdf(pdf, bytes, groups) {
   const original = await PDFLib.PDFDocument.load(bytes);
   const result = await PDFLib.PDFDocument.create();
 
   // คัดลอกแต่ละหน้ามาแค่ครั้งเดียว ถึงจะตัดไว้หลายชิ้น ไฟล์จะได้ไม่ใหญ่
-  const pageNumbers = [...new Set(pieces.map((piece) => piece.page))];
+  const pageNumbers = [...new Set(groups.flat().map((piece) => piece.page))];
   const copies = await result.copyPages(original, pageNumbers.map((number) => number - 1));
+  const copyOf = (piece) => copies[pageNumbers.indexOf(piece.page)];
 
-  for (const piece of pieces) {
-    const copy = copies[pageNumbers.indexOf(piece.page)];
-
-    // สร้างหน้าใหม่ที่ใช้เนื้อหาร่วมกับหน้าที่คัดลอกมา
-    const node = copy.node.clone();
-    const page = PDFLib.PDFPage.of(node, result.context.register(node), result);
-
-    if (piece.box) {
-      const area = await boxInPdf(pdf, piece.page, piece.box);
-      page.setCropBox(area.x, area.y, area.width, area.height);
+  for (const group of groups) {
+    // หน้าที่ถูกหมุนไว้ เอามาต่อกันแล้วจะตะแคง เลยต้องแยกเป็นคนละหน้า
+    const canJoin = group.length > 1 && group.every((piece) => copyOf(piece).getRotation().angle === 0);
+    if (canJoin) {
+      await addJoinedPage(pdf, result, group, copyOf);
+    } else {
+      for (const piece of group) await addPiecePage(pdf, result, piece, copyOf(piece));
     }
-    for (const cover of piece.covers || []) {
-      const [red, green, blue] = cover.color.map((value) => value / 255);
-      page.drawRectangle({ ...await boxInPdf(pdf, piece.page, cover), color: PDFLib.rgb(red, green, blue) });
-    }
-    result.addPage(page);
   }
 
   return result.save();
+}
+
+
+// เพิ่มหน้าที่มีชิ้นเดียว
+async function addPiecePage(pdf, result, piece, copy) {
+  // สร้างหน้าใหม่ที่ใช้เนื้อหาร่วมกับหน้าที่คัดลอกมา
+  const node = copy.node.clone();
+  const page = PDFLib.PDFPage.of(node, result.context.register(node), result);
+
+  if (piece.box) {
+    const area = await boxInPdf(pdf, piece.page, piece.box);
+    page.setCropBox(area.x, area.y, area.width, area.height);
+  }
+  for (const cover of piece.covers || []) {
+    page.drawRectangle({ ...await boxInPdf(pdf, piece.page, cover), color: colorInPdf(cover.color) });
+  }
+  result.addPage(page);
+}
+
+
+// เพิ่มหน้าที่เอาหลายชิ้นมาต่อกันจากบนลงล่าง
+async function addJoinedPage(pdf, result, group, copyOf) {
+  const wholePage = { x: 0, y: 0, width: 1, height: 1 };
+  const areas = [];
+  for (const piece of group) areas.push(await boxInPdf(pdf, piece.page, piece.box || wholePage));
+
+  const pageWidth = Math.max(...areas.map((area) => area.width));
+  const pageHeight = areas.reduce((sum, area) => sum + area.height, 0);
+  const page = result.addPage([pageWidth, pageHeight]);
+
+  let y = pageHeight;  // PDF นับจากล่างขึ้นบน เลยเริ่มที่ขอบบนแล้วลบลงมา
+  for (let i = 0; i < group.length; i++) {
+    const area = areas[i];
+    y -= area.height;
+
+    const picture = await result.embedPage(copyOf(group[i]), {
+      left: area.x,
+      bottom: area.y,
+      right: area.x + area.width,
+      top: area.y + area.height,
+    });
+    page.drawPage(picture, { x: 0, y: y });
+
+    for (const cover of group[i].covers || []) {
+      const place = await boxInPdf(pdf, group[i].page, cover);
+      page.drawRectangle({
+        ...place,
+        x: place.x - area.x,
+        y: place.y - area.y + y,
+        color: colorInPdf(cover.color),
+      });
+    }
+  }
+}
+
+
+// [แดง, เขียว, น้ำเงิน] แบบ 0 ถึง 255 เป็นสีของ pdf-lib
+function colorInPdf(color) {
+  const [red, green, blue] = color.map((value) => value / 255);
+  return PDFLib.rgb(red, green, blue);
 }
 
 

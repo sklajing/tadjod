@@ -426,7 +426,9 @@ button:disabled { cursor: not-allowed; }
   box-shadow: 0 6px 18px #0a2f2799;
 }
 
-.questions { display: grid; gap: 12px; }
+/* โจทย์ที่ยาวข้ามหน้า วางต่อกันเป็นแผ่นเดียว */
+.questions { filter: drop-shadow(0 6px 9px #0a2f2799); }
+.questions .slide { box-shadow: none; }
 
 /* กระดาษที่ปิดเฉลยไว้ */
 .cover {

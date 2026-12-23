@@ -621,6 +621,8 @@ function findRest(columns, chain, span, stop) {
     top: next.top,
     bottom: stopIsNext ? findTop(stop) : next.bottom,
   };
+  rest.top = trimTop(rest);
+
   // หัวตารางที่พิมพ์ซ้ำทุกหน้า ไม่นับว่าเป็นเนื้อหาของข้อ
   const lines = linesIn(rest).filter((line) => !span.column.lines.some((other) => other.text === line.text));
   if (lines.length === 0) return null;
@@ -718,7 +720,7 @@ function toBox({ column, left, right, top, bottom }) {
 }
 
 
-// ---------- ปิดเฉลยท้ายโจทย์ เช่น [Ans: 4.16 V] ----------
+// ---------- ปิดเฉลยท้ายโจทย์ เช่น [Ans: 4.16 V] และท้ายกระดาษที่ติดมา ----------
 
 function findCovers(piece) {
   const { column } = piece;
@@ -745,6 +747,13 @@ function findCovers(piece) {
       size: line.size,
     }));
   }
+
+  // ท้ายกระดาษ (เช่น ชื่อไฟล์ เลขหน้า) ที่ติดมาในข้อ เพราะมีรูปอยู่ข้าง ๆ
+  for (const line of column.footer) {
+    if (line.y < piece.top || line.y > piece.bottom) continue;
+    if (line.x < piece.left || line.right > piece.right) continue;
+    covers.push(makeCover(piece, { left: line.x - 1, right: line.right + 1, y: line.y, size: line.size }));
+  }
   return covers;
 }
 
@@ -769,6 +778,13 @@ async function measureColumn(pdf, column, samples) {
   column.ink = page.ink;
   column.top = Math.max(0, ...header.map((line) => line.y + line.size * 0.5));
   column.bottom = page.height;
+
+  // ข้ามเส้นใต้หัวกระดาษ (ถ้ามี)
+  for (const line of header) {
+    for (let y = line.y + line.size * 0.5; y < line.y + line.size * 1.5; y += 1) {
+      if (y >= column.top && hasInk({ column: column }, y)) column.top = y + 2;
+    }
+  }
 
   if (footer.length > 0) {
     const footerTop = Math.min(...footer.map((line) => line.y - line.size * 1.2));
@@ -796,6 +812,14 @@ function findTop(place) {
     if (blank >= enoughSpace) return top;
   }
   return Math.max(column.top, y - size * 1.3);
+}
+
+// ตัดที่ว่างด้านบนทิ้ง ส่วนที่ต่อจากหน้าก่อนจะได้ชิดกัน
+function trimTop(span) {
+  for (let y = span.top + 1; y < span.bottom; y += 1) {
+    if (hasInk(span, y)) return Math.max(span.top, y - 5);
+  }
+  return span.top;
 }
 
 // ขอบล่างของข้อ: ตัดที่ว่างด้านล่างทิ้ง ได้ null ถ้าว่างทั้งหมด

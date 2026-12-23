@@ -107,7 +107,7 @@ function createFrameLabel(piece, questions) {
 function createUncoverButton(piece) {
   const button = document.createElement('button');
   button.type = 'button';
-  button.textContent = 'เลิกปิดเฉลย';
+  button.textContent = 'เปิดส่วนที่ปิดไว้';
   button.addEventListener('click', () => {
     delete cuts[cutPageNumber].find((item) => item.id === piece.id).covers;
     cutsChanged();
