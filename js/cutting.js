@@ -331,7 +331,7 @@ async function autoCutAll() {
   const keepAnswers = find('keep-answers').checked;
   const before = listPieces(marks, cuts).length;
   addFoundPieces(found.pieces.filter((piece) => keepAnswers || piece.type === 'question'));
-  guessWholePages(found, keepAnswers);
+  addWholePages(found.wholePages, keepAnswers);
   const added = listPieces(marks, cuts).length - before;
 
   marksChanged();
@@ -421,34 +421,16 @@ function questionChainsFor(answerChain, chains) {
 }
 
 
-// สไลด์ที่ไม่มีเลขข้อ แต่มีบรรทัดที่ขึ้นต้นด้วยคำอย่าง "โจทย์" หรือ "จงหา" หรือมีคำถามกับตัวเลือก
-// ให้ใช้ทั้งหน้าเป็น 1 ข้อ
-function guessWholePages({ pages, pieces }, keepAnswers) {
-  for (const page of pages) {
-    const untouched = marks[page.number - 1] === 'none' && !isCut(cuts, page.number);
-    const hasPieces = pieces.some((piece) => piece.page === page.number);
-    if (!untouched || hasPieces || !isSlide(page)) continue;
+// หน้าที่ใช้ทั้งหน้าเป็น 1 ข้อ (ดู findWholePages ใน auto-cut.js)
+function addWholePages(wholePages, keepAnswers) {
+  for (const { page, type, covers } of wholePages) {
+    const untouched = marks[page - 1] === 'none' && !isCut(cuts, page);
+    if (!untouched || (type === 'answer' && !keepAnswers)) continue;
 
-    const startsWith = (words) => page.lines.some((line) => (
-      words.some((word) => cleanText(line.text).startsWith(cleanText(word)))
-    ));
-    if (startsWith(ANSWER_STARTS)) {
-      if (keepAnswers) marks[page.number - 1] = 'answer';
-    } else if (startsWith(QUESTION_WORDS) || hasChoiceQuestion(page)) {
-      marks[page.number - 1] = 'question';
+    if (covers.length > 0) {
+      addCut(page, type, { x: 0, y: 0, width: 1, height: 1 }).covers = covers;
+    } else {
+      marks[page - 1] = type;
     }
   }
-}
-
-// มีคำถาม แล้วตามด้วยตัวเลือกสั้น ๆ 1. 2. 3. 4. ไหม (ถ้ายาว มักเป็นขั้นตอนในเนื้อหา)
-function hasChoiceQuestion(page) {
-  const firstChoice = page.lines.findIndex((line) => readLabel(line.text)?.number === 1);
-  if (firstChoice < 1) return false;
-
-  const question = page.lines.slice(0, firstChoice).map((line) => cleanText(line.text)).join('');
-  const labels = findLabels([{ lines: page.lines, page: page }]);
-  const lines = [...new Set(labels.map((label) => label.line))];
-  const length = lines.map((line) => cleanText(line.text)).join('').length / labels.length;
-  return includesWord(question, ASKING_WORDS) && length <= LONGEST_CHOICE &&
-    [1, 2, 3, 4].every((number) => labels.some((label) => label.number === number));
 }

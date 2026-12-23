@@ -35,6 +35,7 @@ async function findCuts(pdf, pageMarks, onProgress) {
   for (const page of imagePages) {
     onProgress(page.number, true);
     try {
+      page.textLines = page.lines;  // ตัวหนังสือที่มีในไฟล์จริง ๆ มักเหลือแค่สูตร
       page.lines = await readScannedLines(pdf, page);
       page.isScan = true;
     } catch (error) {
@@ -63,11 +64,46 @@ async function findCuts(pdf, pageMarks, onProgress) {
     if (needed) await measureColumn(pdf, column, samples);
   }
 
+  const pieces = planCuts(columns, chains, sections);
   return {
-    pages: pages,
     imagePages: imagePages.map((page) => page.number),
-    pieces: planCuts(columns, chains, sections),
+    pieces: pieces,
+    wholePages: await findWholePages(pdf, pages, pieces),
   };
+}
+
+// สไลด์ที่ไม่มีเลขข้อ แต่มีบรรทัดที่ขึ้นต้นด้วยคำอย่าง "โจทย์" หรือ "จงหา" หรือมีคำถามกับตัวเลือก
+// ให้ใช้ทั้งหน้าเป็น 1 ข้อ: [ { page: 3, type: 'question', covers: จุดที่ต้องปิด }, ... ]
+async function findWholePages(pdf, pages, pieces) {
+  const result = [];
+  for (const page of pages) {
+    if (!isSlide(page) || pieces.some((piece) => piece.page === page.number)) continue;
+
+    const startsWith = (words) => page.lines.some((line) => (
+      words.some((word) => cleanText(line.text).startsWith(cleanText(word)))
+    ));
+    if (startsWith(ANSWER_STARTS)) {
+      result.push({ page: page.number, type: 'answer', covers: [] });
+    } else if (startsWith(QUESTION_WORDS) || hasChoiceQuestion(page)) {
+      if (!page.ink) page.ink = await readInk(pdf, page.number, []);
+      result.push({ page: page.number, type: 'question', covers: findWorkingCovers(page) });
+    }
+  }
+  return result;
+}
+
+// มีคำถาม แล้วตามด้วยตัวเลือกสั้น ๆ 1. 2. 3. 4. ไหม (ถ้ายาว มักเป็นขั้นตอนในเนื้อหา)
+// หน้าที่อ่านจากรูปอาจอ่านเลขตกไป ขอแค่ 3 ใน 4
+function hasChoiceQuestion(page) {
+  const firstChoice = page.lines.findIndex((line) => readLabel(line.text)?.number === 1);
+  if (firstChoice < 1) return false;
+
+  const question = page.lines.slice(0, firstChoice).map((line) => cleanText(line.text)).join('');
+  const labels = findLabels([{ lines: page.lines, page: page }]);
+  const lines = [...new Set(labels.map((label) => label.line))];
+  const length = lines.map((line) => cleanText(line.text)).join('').length / labels.length;
+  return includesWord(question, ASKING_WORDS) && length <= LONGEST_CHOICE &&
+    [1, 2, 3, 4].filter((number) => labels.some((label) => label.number === number)).length >= (page.isScan ? 3 : 4);
 }
 
 // หน้าที่แทบไม่มีตัวหนังสือให้อ่าน แต่มีรูป (หน้าว่างไม่นับ)
@@ -391,7 +427,7 @@ function findChains(columns, pageMarks) {
     const isSection = mainChains.some((other) => other.parent === chain || isHeadingOf(chain, other) || (
       other.word && !chain.word && chain.inner.includes(other)
     )) || (!chain.word && mainChains.some((other) => other.word && isAround(chain, other)))
-      || isTopicBetweenExamples(chain, mainChains);
+      || isTopicBetweenExamples(chain, mainChains) || isChoiceList(chain);
     chain.isSection = isSection;
     chain.hasChoices = countChoices(chain, columns) >= chain.labels.length / 2;
     chain.type = isSection ? null : guessChainType(chain, columns);
@@ -484,6 +520,15 @@ function isCaption(chain, chains) {
 function isTopicBetweenExamples(chain, chains) {
   return Boolean(chain.prefix) && !chain.word && !chain.heading &&
     chains.some((other) => other.word && isAround(other, chain));
+}
+
+// ชุด 1. 2. 3. 4. ที่เป็นตัวเลือกของคำถามข้อเดียวในสไลด์ ไม่ใช่ 4 ข้อ
+function isChoiceList(chain) {
+  const { page } = chain.labels[0].column;
+  const text = page.lines.map((line) => cleanText(line.text)).join('');
+  return !chain.word && !chain.heading && chain.labels.length <= 5 && isSlide(page) &&
+    chain.labels.every((label) => label.column.page === page) &&
+    hasChoiceQuestion(page) && !text.includes(cleanText('ต่อไปนี้'));
 }
 
 // ใน chain มี "7.5 แบบฝึกหัด" ที่เป็นหัวข้อของ other ไหม
@@ -720,7 +765,10 @@ function planCuts(columns, chains, sections) {
   for (const piece of pieces) {
     const alone = pieces.filter((other) => other.page === piece.page).length === 1;
     const { page } = columns.find((column) => column.page.number === piece.page);
-    if (alone && isSlide(page) && !piece.chain.word) piece.box = { x: 0, y: 0, width: 1, height: 1 };
+    if (alone && isSlide(page) && !piece.chain.word) {
+      piece.box = { x: 0, y: 0, width: 1, height: 1 };
+      if (piece.type === 'question') piece.covers = [...piece.covers, ...findWorkingCovers(page)];
+    }
   }
   return pieces;
 }
@@ -991,6 +1039,65 @@ function findAnswerStarts(line, piece) {
   return [...line.text.matchAll(/[[(][^\])]*[\dก-๙a-z][^\])]*[\])]?/gi)]
     .filter((match) => isColorful(line.letters.slice(match.index, match.index + match[0].length), line))
     .map((match) => match.index);
+}
+
+// สไลด์ที่อาจารย์แปะวิธีทำไว้ในกล่องสี หรือชี้ข้อที่ถูกด้วยลูกศรสี ได้จุดที่ต้องปิด
+// (page.ink ต้องมีแล้ว)
+function findWorkingCovers(page) {
+  const parts = (page.textLines || page.lines).flatMap((line) => line.parts);  // สูตรที่อ่านจากรูปมักเพี้ยน
+  const boxes = page.ink.findColorBoxes();
+  let formulas = boxes.filter((box) => isFormulaBox(box, parts, page));
+  // เจอกล่องวิธีทำหลายกล่องแล้ว กล่องสั้น ๆ อย่าง "V = 0.1 V" ก็น่าจะเป็นวิธีทำด้วย
+  if (formulas.length >= 2) formulas = boxes.filter((box) => isFormulaBox(box, parts, page, true));
+  const arrows = boxes.filter((box) => isChoiceMark(box, page));
+
+  // มีลูกศรข้อเดียวคือชี้คำตอบ ถ้ามีทุกข้อเป็นแค่ลายตกแต่ง
+  return [...formulas, ...(arrows.length === 1 ? arrows : [])].map((box) => {
+    const span = { left: box.left - 3, right: box.right + 3, top: box.top - 3, bottom: box.bottom + 3 };
+    return {
+      ...toBox({ column: { page: page }, ...span }),
+      color: page.ink.colorAt(span.left - 3, (box.top + box.bottom) / 2),
+    };
+  });
+}
+
+// กล่องสีที่ข้างในมีแต่สูตร เช่น "V = IR = 3 V" (ถ้ามีคำอ่าน มักเป็นหัวข้อหรือตัวโจทย์)
+function isFormulaBox(box, parts, page, allowShort = false) {
+  const { left, right, top, bottom, share } = box;
+  const isSmall = (right - left) * (bottom - top) < page.width * page.height * 0.25;
+  if (share < 0.4 || !isSmall) return false;
+
+  const inside = parts.filter((part) => {
+    const x = (part.x + part.right) / 2;
+    const y = part.y - part.size * 0.3;
+    return x > left && x < right && y > top && y < bottom;
+  });
+  const text = inside.map((part) => part.text).join(' ');
+  const letters = text.replace(/[^a-z0-9α-ω]/gi, '');
+  if (letters.length < 3 || /[ก-๙]|[a-z]{4}/i.test(text)) return false;
+
+  // ต้องมีเครื่องหมาย = (\uF03D คือ = ในฟอนต์ Symbol) และไม่ใช่แค่ป้ายบนรูป เช่น "m = 2 kg"
+  const signs = text.match(/[=\uF03D]/g) || [];
+  const isLabel = signs.length === 1 && /[=\uF03D][\s\d.]*[a-zµΩ]{0,3}\s*$/i.test(text);
+  if (signs.length === 0 || (isLabel && !allowShort)) return false;
+
+  // ไฮไลต์กลางประโยคของโจทย์ จะมีตัวหนังสือติดอยู่ข้างหน้า
+  return !parts.some((part) => (
+    !inside.includes(part) && part.text.trim() !== '' && part.y > top && part.y < bottom &&
+    part.right <= left + part.size * 0.3 && left - part.right < part.size * 0.4
+  ));
+}
+
+// เครื่องหมายสีเล็ก ๆ ที่อยู่ท้ายตัวเลือก เช่น ลูกศรชี้ข้อที่ถูก
+function isChoiceMark({ left, right, top, bottom, share }, page) {
+  return share > 0.35 && page.lines.some((line) => {
+    const { size, y } = line;
+    const isSmall = right - left < size * 3 && bottom - top < size * 2;
+    const isBeside = top < y && bottom > y - size * 0.7 &&
+      line.parts.some((part) => part.right < left && left - part.right < size * 3);
+    const choice = line.letters.filter((letter) => letter.x < left);
+    return isSmall && isBeside && choice.length < LONGEST_CHOICE && readLabel(line.text)?.number <= 5;
+  });
 }
 
 // ขยายที่ปิดขึ้นและลงจนพ้นตัวหนังสือ เผื่อเฉลยเป็นเศษส่วน

@@ -202,12 +202,59 @@ async function readInk(pdf, pageNumber, samples, isScan = false) {
       return count > 5;
     },
 
+    // แถบสีสดในหน้านี้: [ { left, right, top, bottom, share }, ... ] (share = สีเต็มกรอบแค่ไหน 0 ถึง 1)
+    findColorBoxes() {
+      return findColorAreas(colors, width, height).map((area) => ({
+        left: area.left / scale,
+        right: area.right / scale,
+        top: area.top / scale,
+        bottom: area.bottom / scale,
+        share: area.count / ((area.right - area.left) * (area.bottom - area.top)),
+      }));
+    },
+
     // สีของจุดนี้ เป็น [แดง, เขียว, น้ำเงิน]
     colorAt(x, y) {
       const i = (clamp(y, height) * width + clamp(x, width)) * 4;
       return [colors[i], colors[i + 1], colors[i + 2]];
     },
   };
+}
+
+
+// หากลุ่มจุดที่ติดกันและเป็นสีสดสีเดียวกัน เริ่มจากจุดหนึ่งแล้วลามไปจุดข้าง ๆ เรื่อย ๆ
+function findColorAreas(colors, width, height) {
+  const seen = new Uint8Array(width * height);
+  const areas = [];
+
+  for (let start = 0; start < width * height; start++) {
+    const color = [0, 1, 2].map((part) => colors[start * 4 + part]);
+    if (seen[start] || Math.max(...color) - Math.min(...color) < 60) continue;
+
+    const sameColor = (i) => [0, 1, 2].every((part) => Math.abs(colors[i * 4 + part] - color[part]) < 12);
+    const area = { left: width, right: 0, top: height, bottom: 0, count: 0 };
+    const waiting = [start];
+    seen[start] = 1;
+    while (waiting.length > 0) {
+      const i = waiting.pop();
+      const x = i % width;
+      const y = Math.floor(i / width);
+      area.left = Math.min(area.left, x);
+      area.right = Math.max(area.right, x + 1);
+      area.top = Math.min(area.top, y);
+      area.bottom = Math.max(area.bottom, y + 1);
+      area.count++;
+
+      const neighbors = [x > 0 && i - 1, x < width - 1 && i + 1, y > 0 && i - width, y < height - 1 && i + width];
+      for (const next of neighbors) {
+        if (next === false || seen[next] || !sameColor(next)) continue;
+        seen[next] = 1;
+        waiting.push(next);
+      }
+    }
+    if (area.count > 60) areas.push(area);  // เล็กกว่านี้เป็นแค่เส้นหรือตัวอักษร
+  }
+  return areas;
 }
 
 
