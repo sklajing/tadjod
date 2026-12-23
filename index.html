@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ตัดโจทย์</title>
+  <meta name="description" content="เลือกเฉพาะหน้าโจทย์จากสไลด์ แล้วฝึกทำทีละข้อ">
+
+  <!-- ฟอนต์จาก Google (ถ้าไม่มีเน็ต จะใช้ฟอนต์ในเครื่องแทน) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;500;600&family=Bai+Jamjuree:wght@600;700&display=swap">
+
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+  <!-- ==================== แถบบน ==================== -->
+  <header class="topbar">
+    <button class="logo" id="logo-button" type="button">ตัดโจทย์</button>
+    <span class="file-name" id="file-name"></span>
+
+    <nav class="tabs" id="tabs" aria-label="ขั้นตอน" hidden>
+      <button class="tab" id="tab-select" type="button">เลือกหน้า</button>
+      <button class="tab" id="tab-practice" type="button">ฝึกทำ</button>
+      <button class="tab" id="tab-export" type="button">โหลด PDF</button>
+    </nav>
+  </header>
+
+
+  <!-- ==================== จอที่ 1: เปิดไฟล์ ==================== -->
+  <main class="screen start" id="screen-start">
+    <div class="start-text">
+      <h1><span>ตัดสไลด์ทั้งเล่ม</span> <span>ให้เหลือแค่โจทย์</span></h1>
+      <p>เลือกหน้าที่เป็นโจทย์กับเฉลย แล้วฝึกทำทีละข้อ หรือโหลดเป็น PDF ชุดใหม่ไปเขียนต่อ</p>
+    </div>
+
+    <div class="start-paper">
+      <label class="drop-area" id="drop-area">
+        <input type="file" id="file-input" accept="application/pdf,.pdf">
+        <span class="drop-title">เลือกไฟล์ PDF</span>
+        <span class="drop-hint">หรือลากไฟล์มาวางบนกระดาษนี้</span>
+      </label>
+
+      <button class="resume" id="resume-button" type="button" hidden></button>
+
+      <p class="privacy">ไฟล์อยู่ในเครื่องคุณเท่านั้น ไม่ถูกส่งไปที่ไหน</p>
+    </div>
+  </main>
+
+
+  <!-- ==================== จอที่ 2: เลือกหน้า ==================== -->
+  <main class="screen" id="screen-select" hidden>
+    <div class="toolbar">
+      <p class="how-to">
+        กดที่หน้าสไลด์:
+        <span class="chip question">1 ครั้ง โจทย์</span>
+        <span class="chip answer">2 ครั้ง เฉลย</span>
+        <span class="chip">3 ครั้ง ยกเลิก</span>
+      </p>
+      <div class="toolbar-buttons">
+        <button class="button" id="guess-button" type="button">ช่วยเลือกให้</button>
+        <button class="button" id="clear-button" type="button">ล้างที่เลือก</button>
+      </div>
+    </div>
+
+    <!-- app.js จะเติมหน้าสไลด์ลงในนี้ -->
+    <div class="page-grid" id="page-grid"></div>
+
+    <div class="summary">
+      <p id="summary-text"></p>
+      <button class="button main" id="start-practice-button" type="button">เริ่มฝึกทำ</button>
+    </div>
+  </main>
+
+
+  <!-- ==================== จอที่ 3: ฝึกทำ ==================== -->
+  <main class="screen practice" id="screen-practice" hidden>
+    <div class="practice-bar">
+      <button class="button" id="previous-button" type="button">ข้อก่อนหน้า</button>
+      <h2 id="practice-title"></h2>
+      <button class="button" id="next-button" type="button">ข้อถัดไป</button>
+    </div>
+
+    <canvas class="slide" id="question-canvas" role="img"></canvas>
+
+    <!-- เฉลย: มีกระดาษปิดทับไว้ก่อน -->
+    <button class="cover" id="show-answer-button" type="button">
+      <span class="cover-title">เฉลยอยู่ใต้กระดาษแผ่นนี้</span>
+      <span>คิดเสร็จแล้วกดเปิด</span>
+    </button>
+    <p class="no-answer" id="no-answer" hidden>ข้อนี้ยังไม่ได้เลือกหน้าเฉลย</p>
+    <div class="answers" id="answers" hidden></div>
+  </main>
+
+
+  <!-- ==================== จอที่ 4: โหลด PDF ==================== -->
+  <main class="screen export" id="screen-export" hidden>
+    <div class="export-paper">
+      <h2>โหลดเป็น PDF</h2>
+      <p id="export-summary"></p>
+
+      <label class="choice">
+        <input type="radio" name="export-type" value="questions" checked>
+        <span>เฉพาะโจทย์</span>
+      </label>
+      <label class="choice">
+        <input type="radio" name="export-type" value="answers-last">
+        <span>โจทย์ทั้งหมดก่อน แล้วเฉลยไว้ท้ายเล่ม</span>
+      </label>
+      <label class="choice">
+        <input type="radio" name="export-type" value="answers-after-each">
+        <span>โจทย์แต่ละข้อ ตามด้วยเฉลยของข้อนั้น</span>
+      </label>
+
+      <button class="button main" id="download-button" type="button">โหลด PDF</button>
+    </div>
+  </main>
+
+
+  <!-- ข้อความแจ้งเตือนด้านล่างจอ -->
+  <div class="message" id="message" role="status" hidden></div>
+
+
+  <!-- ไลบรารีอ่านและสร้าง PDF (ไม่ต้องแก้ไฟล์ใน lib) -->
+  <script src="lib/pdf.min.js"></script>
+  <script src="lib/pdf-lib.min.js"></script>
+
+  <!-- โค้ดของเรา: ลำดับสำคัญ app.js ต้องอยู่ท้ายสุด -->
+  <script src="js/settings.js"></script>
+  <script src="js/problems.js"></script>
+  <script src="js/pdf-tools.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
