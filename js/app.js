@@ -53,6 +53,18 @@ function showMessage(text) {
 }
 
 
+// ถามก่อนลบ ได้ true ถ้าผู้ใช้กดปุ่มยืนยัน
+function askToConfirm(question) {
+  const dialog = find('confirm-dialog');
+  find('confirm-text').textContent = question;
+  dialog.returnValue = '';   // ล้างคำตอบเก่า
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'yes'), { once: true });
+  });
+}
+
+
 // ---------- 3. จอเปิดไฟล์ ----------
 
 // ผู้ใช้เลือกไฟล์ใหม่
@@ -274,9 +286,9 @@ async function guessPages() {
   }
 }
 
-function clearMarks() {
+async function clearMarks() {
   if (listPieces(marks, cuts).length === 0) return;
-  if (!confirm('ล้างหน้าที่เลือกและกรอบที่ตัดไว้ทั้งหมด?')) return;
+  if (!await askToConfirm('ล้างหน้าที่เลือกและกรอบที่ตัดไว้ทั้งหมด?')) return;
   marks.fill('none');
   cuts = {};
   marksChanged();
@@ -375,8 +387,8 @@ async function exportPdf() {
 
   try {
     const newBytes = await createPdf(pdf, fileBytes, pieces);
-    downloadPdf(newBytes, fileName.replace(/\.pdf$/i, '') + '-โจทย์.pdf');
-    showMessage(`โหลดแล้ว ${pieces.length} หน้า`);
+    const saved = await downloadPdf(newBytes, fileName.replace(/\.pdf$/i, '') + '-โจทย์.pdf');
+    showMessage(saved ? `โหลดแล้ว ${pieces.length} หน้า` : 'ยังไม่ได้บันทึกไฟล์ กดโหลดอีกครั้งได้');
   } catch (error) {
     console.error(error);
     showMessage('ไฟล์นี้ถูกป้องกันไว้ สร้าง PDF ใหม่ไม่ได้ แต่ยังฝึกทำในเว็บได้');

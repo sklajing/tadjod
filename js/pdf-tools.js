@@ -131,12 +131,28 @@ async function boxInPdf(pdf, piece) {
 }
 
 
-// ให้เบราว์เซอร์โหลดไฟล์ลงเครื่อง
-function downloadPdf(bytes, name) {
-  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+// ให้เบราว์เซอร์โหลดไฟล์ลงเครื่อง ได้ true ถ้าบันทึกแล้ว
+async function downloadPdf(bytes, name) {
+  const file = new Blob([bytes], { type: 'application/pdf' });
+
+  // ถ้าเปิดเว็บผ่านลิงก์ของ Claude ต้องบันทึกผ่านระบบของ Claude
+  if (window.claude) {
+    try {
+      const downloads = await window.claude.use('downloads');
+      if (!downloads) return false;
+      await downloads.save({ filename: name, data: file });
+      return true;
+    } catch (error) {
+      console.error(error);  // เช่น ผู้ใช้กดไม่บันทึก
+      return false;
+    }
+  }
+
+  const url = URL.createObjectURL(file);
   const link = document.createElement('a');
   link.href = url;
   link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return true;
 }

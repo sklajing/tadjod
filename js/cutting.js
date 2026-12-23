@@ -141,8 +141,8 @@ function deleteCut(id) {
   cutsChanged();
 }
 
-function clearCuts() {
-  if (!confirm('ลบกรอบทั้งหมดในหน้านี้?')) return;
+async function clearCuts() {
+  if (!await askToConfirm('ลบกรอบทั้งหมดในหน้านี้?')) return;
   cuts[cutPageNumber] = [];
   cutsChanged();
 }

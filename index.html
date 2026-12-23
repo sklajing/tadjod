@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ตัดโจทย์</title>
+  <meta name="claude:search" content="เว็บตัดโจทย์จากสไลด์ PDF เลือกหน้าหรือลากกรอบครอบโจทย์และเฉลยทีละข้อ แล้วฝึกทำหรือโหลดเป็น PDF ใหม่ หน้าตาเป็นแผ่นรองตัดสีเขียว A tool that cuts practice problems out of lecture slides.">
   <meta name="description" content="เลือกเฉพาะหน้าโจทย์จากสไลด์ แล้วฝึกทำทีละข้อ">
 
   <!-- ฟอนต์จาก Google (ถ้าไม่มีเน็ต จะใช้ฟอนต์ในเครื่องแทน) -->
@@ -151,6 +152,17 @@
     </div>
   </main>
 
+
+  <!-- กล่องถามก่อนลบ -->
+  <dialog class="confirm" id="confirm-dialog">
+    <form method="dialog">
+      <p id="confirm-text"></p>
+      <div class="toolbar-buttons">
+        <button class="button" value="no">ไม่ลบ</button>
+        <button class="button main" value="yes">ลบ</button>
+      </div>
+    </form>
+  </dialog>
 
   <!-- ข้อความแจ้งเตือนด้านล่างจอ -->
   <div class="message" id="message" role="status" hidden></div>

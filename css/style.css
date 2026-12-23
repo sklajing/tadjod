@@ -472,6 +472,21 @@ button:disabled { cursor: not-allowed; }
 .export-paper .button { width: 100%; margin-top: 20px; }
 
 
+/* ---------- กล่องถามก่อนลบ ---------- */
+
+.confirm {
+  max-width: calc(100% - 32px);
+  padding: 24px;
+  border: 0;
+  background: var(--paper);
+  color: var(--ink);
+}
+.confirm::backdrop { background: #0a2f27b3; }
+.confirm p { margin-bottom: 20px; font-weight: 600; }
+.confirm .toolbar-buttons { justify-content: flex-end; }
+.confirm .button:not(.main) { background: #dcebe6; }
+
+
 /* ---------- ข้อความแจ้งเตือน ---------- */
 
 .message {
