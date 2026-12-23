@@ -431,6 +431,7 @@ find('tab-practice').addEventListener('click', showProblem);
 find('tab-export').addEventListener('click', showExport);
 
 // จอเลือกหน้า
+find('auto-cut-all-button').addEventListener('click', autoCutAll);
 find('guess-button').addEventListener('click', guessPages);
 find('clear-button').addEventListener('click', clearMarks);
 find('start-practice-button').addEventListener('click', showProblem);

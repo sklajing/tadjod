@@ -127,13 +127,15 @@ function chooseAnswerOwner(answerId, problemNumber) {
 
 // ---------- เพิ่มและลบชิ้น ----------
 
-function addCut(type, box) {
-  if (!cuts[cutPageNumber]) cuts[cutPageNumber] = [];
-  cuts[cutPageNumber].push({
+function addCut(pageNumber, type, box) {
+  const cut = {
     id: Date.now() + '-' + Math.random(),
     type: type,
     box: box,
-  });
+  };
+  if (!cuts[pageNumber]) cuts[pageNumber] = [];
+  cuts[pageNumber].push(cut);
+  return cut;
 }
 
 function deleteCut(id) {
@@ -207,7 +209,7 @@ function endDrag(event) {
   // กรอบเล็กมากน่าจะเป็นการกดพลาด ไม่ต้องสร้าง
   if (box.width < SMALLEST_CUT || box.height < SMALLEST_CUT) return;
 
-  addCut(selectedCutType(), box);
+  addCut(cutPageNumber, selectedCutType(), box);
   cutsChanged();
 }
 
@@ -224,35 +226,151 @@ function stopFlick(event) {
 }
 
 
-// ---------- ปุ่ม "ช่วยตัดให้" ----------
+// ---------- หาเลขข้อ แล้วคิดกรอบให้ (ใช้ทั้ง 2 ปุ่มด้านล่าง) ----------
 
-// หาบรรทัดที่ขึ้นต้นด้วยเลขข้อ แล้วตัดจากข้อหนึ่งถึงก่อนข้อถัดไป
+// หาบรรทัดที่ขึ้นต้นด้วยเลขข้อ
+// ได้ผลแบบนี้: [ { number: 1, top: 0.2 }, { number: 2, top: 0.5 }, ... ]
+function findProblemStarts(lines) {
+  const starts = [];
+  for (const line of lines) {
+    const number = readProblemNumber(line.text);
+    if (number === null) continue;
+
+    // เก็บเฉพาะเลขที่เรียงต่อกัน เช่น 1, 2, 3 จะได้ไม่หลงไปเอาเลขอื่นในโจทย์
+    const previous = starts[starts.length - 1];
+    if (previous && number !== previous.number + 1) continue;
+    starts.push({ number: number, top: line.top });
+  }
+  return starts;
+}
+
+// กรอบของข้อที่ index: ตั้งแต่เลขข้อนี้ ถึงก่อนเลขข้อถัดไป
+function boxOfProblem(starts, index) {
+  if (starts.length === 1) return { x: 0, y: 0, width: 1, height: 1 };  // มีข้อเดียว ใช้ทั้งหน้า
+
+  const top = starts[index].top;
+  const isLast = (index === starts.length - 1);
+  const bottom = isLast ? 1 : starts[index + 1].top;
+  return { x: 0, y: top, width: 1, height: bottom - top };
+}
+
+
+// ---------- ปุ่ม "ช่วยตัดให้" (ตัดเฉพาะหน้าที่เปิดอยู่) ----------
+
 async function autoCut() {
   const pageNumber = cutPageNumber;
   const lines = await readPageLines(pdf, pageNumber);
   if (pageNumber !== cutPageNumber || isCut(cuts, pageNumber)) return;
 
-  // เก็บเฉพาะเลขที่เรียงต่อกัน เช่น 1, 2, 3 จะได้ไม่หลงไปเอาเลขอื่นในโจทย์
-  const starts = [];
-  let previousNumber = null;
-  for (const line of lines) {
-    const number = readProblemNumber(line.text);
-    if (number === null) continue;
-    if (previousNumber !== null && number !== previousNumber + 1) continue;
-    starts.push(line.top);
-    previousNumber = number;
-  }
-
+  const starts = findProblemStarts(lines);
   if (starts.length < 2) {
     showMessage('ไม่เจอเลขข้อที่เรียงกันในหน้านี้ ลากกรอบเองได้เลย');
     return;
   }
 
-  starts.forEach((top, index) => {
-    const isLast = (index === starts.length - 1);
-    const bottom = isLast ? 1 : starts[index + 1];
-    addCut(selectedCutType(), { x: 0, y: top, width: 1, height: bottom - top });
+  starts.forEach((start, index) => {
+    addCut(pageNumber, selectedCutType(), boxOfProblem(starts, index));
   });
   cutsChanged();
   showMessage(`ตัดให้ ${starts.length} ข้อ กรอบไหนไม่ตรง กดลบแล้วลากใหม่ได้`);
+}
+
+
+// ---------- ปุ่ม "ตัดอัตโนมัติ" (ตัดทั้งไฟล์) ----------
+
+async function autoCutAll() {
+  const button = find('auto-cut-all-button');
+  const openedPdf = pdf;
+  button.disabled = true;
+
+  try {
+    // อ่านให้ครบทุกหน้าก่อน แล้วค่อยตัดทีเดียว
+    const pages = [];
+    for (let pageNumber = 1; pageNumber <= openedPdf.numPages; pageNumber++) {
+      showMessage(`กำลังอ่านหน้า ${pageNumber} จาก ${openedPdf.numPages}`);
+      const lines = await readPageLines(openedPdf, pageNumber);
+      if (pdf !== openedPdf) return;  // ผู้ใช้เปลี่ยนไฟล์ระหว่างรอ
+      pages.push({
+        text: lines.map((line) => line.text).join(' '),
+        starts: findProblemStarts(lines),
+      });
+    }
+
+    const before = listPieces(marks, cuts).length;
+    const cutPages = cutAllPages(pages, choosePageTypes(pages));
+    const changed = cutPages > 0 || listPieces(marks, cuts).length !== before;
+    if (!changed) {
+      showMessage('ไม่เจอข้อที่จะตัดเพิ่ม ถ้าสไลด์เป็นรูปสแกน ต้องกด "ตัดหลายข้อ" แล้วลากกรอบเอง');
+      return;
+    }
+
+    marksChanged();
+    if (!find('screen-cut').hidden) updateCutScreen();  // เผื่อผู้ใช้เปิดจอตัดไว้ระหว่างรอ
+    showMessage(`ได้${describe(buildProblems(marks, cuts))} ข้อไหนไม่ตรง กด "แก้กรอบ" ใต้หน้านั้น`);
+  } catch (error) {
+    console.error(error);
+    showMessage('อ่านตัวหนังสือในไฟล์นี้ไม่ได้ ต้องเลือกหน้าและลากกรอบเอง');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+
+// เลือกว่าแต่ละหน้าเป็นโจทย์ เฉลย หรือไม่ใช่ทั้งคู่
+function choosePageTypes(pages) {
+  // ถ้าผู้ใช้เลือกไว้แล้วให้เชื่อผู้ใช้ ถ้ายังไม่ได้เลือกให้เดาจากคำใน settings.js
+  const types = pages.map((page, i) => (marks[i] !== 'none' ? marks[i] : guessMark(page.text)));
+
+  // ทั้งไฟล์ไม่มีคำบอกเลย (เช่น ใบงานที่มีแต่เลขข้อ) ให้ทุกหน้าที่มีเลขข้อเป็นโจทย์
+  if (types.every((type) => type === 'none')) {
+    return pages.map((page) => (page.starts.length > 0 ? 'question' : 'none'));
+  }
+
+  // หน้าที่ไม่มีคำบอก แต่เลขข้อต่อจากหน้าก่อน ให้เป็นชนิดเดียวกับหน้าก่อน
+  // เช่น หน้าก่อนจบที่ข้อ 3 แล้วหน้านี้เริ่มที่ข้อ 4
+  for (let i = 1; i < pages.length; i++) {
+    const previousStarts = pages[i - 1].starts;
+    if (types[i] !== 'none' || previousStarts.length === 0 || pages[i].starts.length === 0) continue;
+
+    const lastNumber = previousStarts[previousStarts.length - 1].number;
+    if (pages[i].starts[0].number === lastNumber + 1) types[i] = types[i - 1];
+  }
+  return types;
+}
+
+
+// ตัดทุกหน้าที่เป็นโจทย์หรือเฉลย คืนจำนวนหน้าที่ตัด
+function cutAllPages(pages, types) {
+  let cutPages = 0;
+  let questionIds = {};  // questionIds[3] = id ของโจทย์ข้อ 3 ล่าสุด ใช้จับคู่กับเฉลยข้อ 3
+
+  pages.forEach(({ starts }, i) => {
+    const pageNumber = i + 1;
+    const type = types[i];
+
+    // หน้าที่ผู้ใช้ตัดไว้เองแล้ว ไม่ไปยุ่ง
+    if (isCut(cuts, pageNumber)) {
+      questionIds = {};  // ไม่รู้ว่ากรอบพวกนั้นคือข้อเลขอะไร เลิกจับคู่ข้ามหน้านี้
+      return;
+    }
+    if (type === 'none') return;
+
+    // ไม่มีเลขข้อ ใช้ทั้งหน้าเป็น 1 ข้อ
+    if (starts.length === 0) {
+      marks[i] = type;
+      return;
+    }
+
+    // เริ่มนับข้อ 1 ใหม่ แปลว่าเป็นโจทย์ชุดใหม่
+    if (type === 'question' && starts[0].number === 1) questionIds = {};
+
+    starts.forEach((start, index) => {
+      const cut = addCut(pageNumber, type, boxOfProblem(starts, index));
+      if (type === 'question') questionIds[start.number] = cut.id;
+      if (type === 'answer' && questionIds[start.number]) cut.target = questionIds[start.number];
+    });
+    cutPages++;
+  });
+
+  return cutPages;
 }

@@ -240,7 +240,7 @@ button:disabled { cursor: not-allowed; }
 .chip.question { background: var(--question); color: var(--ink); }
 .chip.answer { background: var(--answer); color: var(--ink); }
 
-.toolbar-buttons { display: flex; gap: 8px; }
+.toolbar-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .page-grid {
   display: grid;
