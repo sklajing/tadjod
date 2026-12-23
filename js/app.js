@@ -431,6 +431,7 @@ find('cut-stage').addEventListener('pointerdown', startDrag);
 find('cut-stage').addEventListener('pointermove', moveDrag);
 find('cut-stage').addEventListener('pointerup', endDrag);
 find('cut-stage').addEventListener('pointercancel', cancelDrag);
+find('cut-stage').addEventListener('touchmove', stopFlick, { passive: false });
 
 // จอฝึกทำ
 find('previous-button').addEventListener('click', () => moveProblem(-1));
