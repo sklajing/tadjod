@@ -74,6 +74,40 @@
   </main>
 
 
+  <!-- ==================== จอตัดหลายข้อในหน้าเดียว ==================== -->
+  <main class="screen cut-screen" id="screen-cut" hidden>
+    <div class="practice-bar">
+      <h2 id="cut-title"></h2>
+      <button class="button main" id="cut-done-button" type="button">เสร็จแล้ว</button>
+    </div>
+
+    <p class="cut-help">เลือกชนิด แล้วลากกรอบครอบทีละข้อบนสไลด์</p>
+
+    <div class="toolbar">
+      <div class="cut-types">
+        <label class="cut-type question">
+          <input type="radio" name="cut-type" value="question" checked> โจทย์
+        </label>
+        <label class="cut-type answer">
+          <input type="radio" name="cut-type" value="answer"> เฉลย
+        </label>
+      </div>
+      <div class="toolbar-buttons">
+        <button class="button" id="auto-cut-button" type="button">ช่วยตัดให้</button>
+        <button class="button" id="clear-cut-button" type="button">ล้างกรอบ</button>
+      </div>
+    </div>
+
+    <div class="cut-stage" id="cut-stage">
+      <canvas class="slide" id="cut-canvas"></canvas>
+      <!-- cutting.js จะเติมกรอบลงในนี้ -->
+      <div id="cut-frames"></div>
+      <!-- กรอบที่เห็นระหว่างลาก -->
+      <div id="cut-draft" hidden></div>
+    </div>
+  </main>
+
+
   <!-- ==================== จอที่ 3: ฝึกทำ ==================== -->
   <main class="screen practice" id="screen-practice" hidden>
     <div class="practice-bar">
@@ -89,7 +123,7 @@
       <span class="cover-title">เฉลยอยู่ใต้กระดาษแผ่นนี้</span>
       <span>คิดเสร็จแล้วกดเปิด</span>
     </button>
-    <p class="no-answer" id="no-answer" hidden>ข้อนี้ยังไม่ได้เลือกหน้าเฉลย</p>
+    <p class="no-answer" id="no-answer" hidden>ข้อนี้ยังไม่ได้เลือกเฉลย</p>
     <div class="answers" id="answers" hidden></div>
   </main>
 
@@ -131,6 +165,7 @@
   <script src="js/problems.js"></script>
   <script src="js/pdf-tools.js"></script>
   <script src="js/storage.js"></script>
+  <script src="js/cutting.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

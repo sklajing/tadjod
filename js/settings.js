@@ -30,5 +30,8 @@ const ANSWER_WORDS = [
 const SMALL_PAGE_WIDTH = 480;   // รูปเล็กในจอ "เลือกหน้า"
 const LARGE_PAGE_WIDTH = 1600;  // รูปใหญ่ในจอ "ฝึกทำ"
 
+// กรอบที่เล็กกว่านี้ถือว่ากดพลาด (0.02 = 2% ของหน้า)
+const SMALLEST_CUT = 0.02;
+
 // ข้อความแจ้งเตือนค้างบนจอกี่มิลลิวินาที (1000 = 1 วินาที)
 const MESSAGE_TIME = 5000;

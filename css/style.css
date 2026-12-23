@@ -252,6 +252,8 @@ button:disabled { cursor: not-allowed; }
 
 .page {
   position: relative;
+  display: block;
+  width: 100%;
   padding: 0;
   border: 0;
   background: var(--paper);
@@ -285,9 +287,22 @@ button:disabled { cursor: not-allowed; }
 /* หน้าที่เลือกแล้ว: มีรอยตัดเส้นประรอบกระดาษ */
 .page.question { outline: 2px dashed var(--question); outline-offset: 5px; }
 .page.answer { outline: 2px dashed var(--answer); outline-offset: 5px; }
+.page.cut { outline: 2px dashed white; outline-offset: 5px; }
+.page.cut .flag { background: white; }
 .page.question .flag { background: var(--question); }
 .page.answer .flag { background: var(--answer); }
 .page:focus-visible { outline: 3px solid white; }
+
+.cut-button {
+  width: 100%;
+  margin-top: 12px;
+  padding: 5px 8px;
+  border: 0;
+  background: var(--mat-dark);
+  font-size: 15px;
+  font-weight: 500;
+}
+.cut-button:hover { background: #0a322a; }
 
 /* แถบสรุปที่ติดอยู่ล่างจอ */
 .summary {
@@ -303,6 +318,78 @@ button:disabled { cursor: not-allowed; }
   font-weight: 600;
   box-shadow: 0 8px 28px #0a2f27cc;
 }
+
+
+/* ---------- จอตัดหลายข้อ ---------- */
+
+.cut-screen { max-width: 1040px; }
+.cut-help { margin: -8px 0 16px; }
+
+.cut-types { display: flex; }
+.cut-type {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 18px;
+  background: var(--mat-dark);
+  font-weight: 600;
+  cursor: pointer;
+}
+.cut-type input { width: 18px; height: 18px; margin: 0; accent-color: var(--ink); }
+.cut-type.question:has(:checked) { background: var(--question); color: var(--ink); }
+.cut-type.answer:has(:checked) { background: var(--answer); color: var(--ink); }
+
+.cut-stage {
+  position: relative;
+  margin-top: 20px;
+  cursor: crosshair;
+  touch-action: none;   /* ให้นิ้วลากกรอบได้ ไม่ใช่เลื่อนจอ */
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* กรอบของแต่ละข้อ (ตำแหน่งและขนาดกำหนดใน cutting.js) */
+.frame { position: absolute; }
+.frame.question { border: 2px dashed #a37b00; background: #ffd43b2e; }
+.frame.answer { border: 2px dashed #c8452b; background: #ff9d8a33; }
+
+.frame-label {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 10px;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: default;
+}
+.frame.question .frame-label { background: var(--question); }
+.frame.answer .frame-label { background: var(--answer); }
+.frame-label button, .frame-label select {
+  padding: 1px 8px;
+  border: 0;
+  border-radius: 3px;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+}
+
+/* กรอบบนรูปเล็กในจอเลือกหน้า มีแค่เลขข้อ */
+.small-frames { position: absolute; inset: 0; }
+.small-frames .frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+  font-weight: 600;
+  line-height: 1;
+}
+.small-frames .frame.question { background: #ffd43b80; }
+.small-frames .frame.answer { background: #ff9d8a80; }
 
 
 /* ---------- จอที่ 3: ฝึกทำ ---------- */
@@ -321,6 +408,7 @@ button:disabled { cursor: not-allowed; }
 .slide {
   display: block;
   width: 100%;
+  margin: 0 auto;
   height: auto;
   background: var(--paper);
   box-shadow: 0 6px 18px #0a2f2799;
