@@ -19,10 +19,11 @@
 
 
 // ทำครบทุกขั้น ได้รายการกรอบที่ควรตัด (ดูหน้าตาของกรอบที่ planCuts)
+// part = ไฟล์ที่จะหา { name, first, last } (เปิดหลายไฟล์พร้อมกัน ต้องหาทีละไฟล์ เลขข้อจะได้ไม่ปนกัน)
 // pageMarks = หน้าที่ผู้ใช้เลือกไว้แล้วว่าเป็นโจทย์หรือเฉลย
-async function findCuts(pdf, pageMarks, onProgress) {
+async function findCuts(pdf, part, pageMarks, onProgress) {
   const pages = [];
-  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+  for (let pageNumber = part.first; pageNumber <= part.last; pageNumber++) {
     onProgress(pageNumber);
     pages.push(await readPageLayout(pdf, pageNumber));
   }
@@ -51,7 +52,8 @@ async function findCuts(pdf, pageMarks, onProgress) {
   const samples = [];
   if (chains.length > 0 && pages.length >= 5 && pages.every(isSlide)) {
     for (const share of [0.3, 0.6, 0.9]) {
-      samples.push(await readInk(pdf, Math.ceil(pages.length * share), []));
+      const sample = pages[Math.ceil(pages.length * share) - 1];
+      samples.push(await readInk(pdf, sample.number, []));
     }
   }
 
@@ -460,7 +462,8 @@ function findChains(columns, pageMarks) {
   }
 
   // ทั้งไฟล์ไม่มีอะไรบอกเลย (เช่น ใบงานที่มีแต่เลขข้อ) ให้ถือว่าเป็นโจทย์ทั้งหมด
-  const nothingFound = mainChains.every((chain) => !chain.type) && pageMarks.every((mark) => mark === 'none');
+  const noMarks = columns.every((column) => pageMarks[column.page.number - 1] === 'none');
+  const nothingFound = noMarks && mainChains.every((chain) => !chain.type);
   if (nothingFound) {
     mainChains.forEach((chain) => { chain.type = chain.isSection ? null : 'question'; });
   }

@@ -40,13 +40,24 @@ function createOverview() {
   cardWatcher.disconnect();
   find('overview-groups').innerHTML = '';
 
-  for (const group of groupProblems(buildProblems(marks, cuts))) {
-    const section = document.createElement('section');
-    section.className = 'group';
-    section.append(createGroupHeader(group), createCards(group.problems));
-    find('overview-groups').append(section);
+  const problems = buildProblems(marks, cuts);
+  for (const part of fileParts) {
+    const inPart = problems.filter((problem) => pageOf(problem) >= part.first && pageOf(problem) <= part.last);
+    if (fileParts.length > 1 && inPart.length > 0) find('overview-groups').append(createFileHeading(part));
+
+    for (const group of groupProblems(inPart)) {
+      const section = document.createElement('section');
+      section.className = 'group';
+      section.append(createGroupHeader(group), createCards(group.problems));
+      find('overview-groups').append(section);
+    }
   }
   updateOverview();
+}
+
+// ข้อนี้เริ่มที่หน้าไหน
+function pageOf(problem) {
+  return problem.questions.find((piece) => piece.id === problem.id).page;
 }
 
 // หัวของชุด: ช่องติ๊กเอาทั้งชุด ชื่อชุด และจำนวนข้อ
@@ -63,7 +74,7 @@ function createGroupHeader(group) {
   name.className = 'group-name';
   name.textContent = group.name;
 
-  const pages = group.problems.map((problem) => problem.questions.find((piece) => piece.id === problem.id).page);
+  const pages = group.problems.map(pageOf);
   const first = Math.min(...pages);
   const last = Math.max(...pages);
   const detail = document.createElement('span');
@@ -87,7 +98,7 @@ function createCard(problem) {
   card.className = 'card';
   card.problemId = problem.id;
   card.number = problem.number;
-  card.pageNumber = problem.questions.find((piece) => piece.id === problem.id).page;
+  card.pageNumber = pageOf(problem);
 
   const picture = document.createElement('button');
   picture.type = 'button';

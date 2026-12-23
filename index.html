@@ -34,14 +34,14 @@
   <main class="screen start" id="screen-start">
     <div class="start-text">
       <h1><span>ตัดสไลด์ทั้งเล่ม</span> <span>ให้เหลือแค่โจทย์</span></h1>
-      <p>เลือกหน้าที่เป็นโจทย์กับเฉลย แล้วฝึกทำทีละข้อ หรือโหลดเป็น PDF ชุดใหม่ไปเขียนต่อ</p>
+      <p>ใส่ไฟล์แล้วเว็บตัดโจทย์ให้ทีละข้อ ไม่เอาเนื้อหากับเฉลย ฝึกทำในเว็บ หรือโหลดเป็น PDF ไปเขียนต่อ</p>
     </div>
 
     <div class="start-paper">
       <label class="drop-area" id="drop-area">
-        <input type="file" id="file-input" accept="application/pdf,.pdf">
+        <input type="file" id="file-input" accept="application/pdf,.pdf" multiple>
         <span class="drop-title">เลือกไฟล์ PDF</span>
-        <span class="drop-hint">หรือลากไฟล์มาวางบนกระดาษนี้</span>
+        <span class="drop-hint">หรือลากมาวางบนกระดาษนี้ เลือกหลายไฟล์พร้อมกันได้</span>
       </label>
 
       <button class="resume" id="resume-button" type="button" hidden></button>
@@ -167,6 +167,11 @@
       <label class="choice">
         <input type="radio" name="export-type" value="answers-after-each">
         <span>โจทย์แต่ละข้อ ตามด้วยเฉลยของข้อนั้น</span>
+      </label>
+
+      <label class="choice writing-space">
+        <input type="checkbox" id="writing-space">
+        <span>เว้นที่ว่างให้เขียนวิธีทำ (กระดาษ A4 ข้อละหน้า)</span>
       </label>
 
       <button class="button main" id="download-button" type="button">โหลด PDF</button>

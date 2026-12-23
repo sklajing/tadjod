@@ -17,6 +17,7 @@
 let pdf = null;          // PDF ที่เปิดอยู่
 let fileBytes = null;    // เนื้อไฟล์ PDF ต้นฉบับ
 let fileName = '';       // ชื่อไฟล์
+let fileParts = [];      // ไฟล์ไหนอยู่หน้าไหน [{ name, first: หน้าแรก, last: หน้าสุดท้าย }, ...]
 let marks = [];          // แต่ละหน้าเป็นอะไร (ดูคำอธิบายใน problems.js)
 let cuts = {};           // หน้าที่ตัดเป็นหลายข้อ (ดูคำอธิบายใน problems.js)
 let skipped = [];        // id ของข้อที่ผู้ใช้ไม่เอา (เลือกในจอ "ทุกข้อ")
@@ -73,16 +74,38 @@ function askToConfirm(question) {
 
 // ---------- 3. จอเปิดไฟล์ ----------
 
-// ผู้ใช้เลือกไฟล์ใหม่
-async function openNewFile(file) {
-  if (!file) return;
+// ผู้ใช้เลือกไฟล์ใหม่ (เลือกหลายไฟล์พร้อมกันได้) เปิดเสร็จแล้วตัดโจทย์ให้เลย
+async function openNewFiles(files) {
+  if (files.length === 0) return;
+  showMessage('กำลังเปิดไฟล์', 60000);
 
-  const bytes = await file.arrayBuffer();
-  const opened = await openFile(file.name, bytes, {});
+  const joined = await readFiles(files);
+  if (!joined) return;
+  const opened = await openFile(joined.name, joined.bytes, { parts: joined.parts });
   if (!opened) return;
 
+  await saveNewFile();
+  await autoCutAll();
+}
+
+// อ่านไฟล์ที่เลือก ถ้ามีหลายไฟล์ให้รวมเป็นไฟล์เดียว ได้ { name, bytes, parts } หรือ null ถ้าเปิดไม่ได้
+async function readFiles(files) {
+  if (files.length === 1) return { name: files[0].name, bytes: await files[0].arrayBuffer() };
+
+  // เรียงตามชื่อ บทที่ 2 จะได้มาก่อนบทที่ 10
+  const sorted = [...files].sort((a, b) => a.name.localeCompare(b.name, 'th', { numeric: true }));
+  const { bytes, parts, failed } = await joinPdfs(sorted);
+  if (failed) {
+    showMessage(`เปิดไฟล์ ${failed} ไม่ได้ ต้องเป็น PDF ที่ไม่ล็อกรหัสผ่าน เอาไฟล์นี้ออกแล้วลองใหม่`, 15000);
+    return null;
+  }
+  const firstName = sorted[0].name.replace(/\.pdf$/i, '');
+  return { name: `${firstName} และอีก ${sorted.length - 1} ไฟล์`, bytes: bytes, parts: parts };
+}
+
+async function saveNewFile() {
   try {
-    await saveItem('file', { name: fileName, bytes: fileBytes });
+    await saveItem('file', { name: fileName, bytes: fileBytes, parts: fileParts });
     await saveItem('marks', marks);
     await saveItem('cuts', cuts);
     await saveItem('skipped', skipped);
@@ -93,7 +116,7 @@ async function openNewFile(file) {
 }
 
 // เปิดไฟล์และไปจอเลือกหน้า
-// (saved = สิ่งที่เคยเลือกไว้ { marks, cuts, skipped } ถ้าเป็นไฟล์ใหม่ใส่ {})
+// (saved = สิ่งที่จำไว้ { parts, marks, cuts, skipped } อันไหนไม่มีไม่ต้องใส่)
 // ได้ true ถ้าเปิดสำเร็จ
 async function openFile(name, bytes, saved) {
   showMessage('กำลังเปิดไฟล์');
@@ -114,10 +137,15 @@ async function openFile(name, bytes, saved) {
   pdf = newPdf;
   fileBytes = bytes;
   fileName = name;
+  fileParts = saved.parts || [{ name: name, first: 1, last: pdf.numPages }];
   marks = saved.marks || new Array(pdf.numPages).fill('none');
   cuts = saved.cuts || {};
   skipped = saved.skipped || [];
   currentProblem = 0;
+
+  // ถ้าไฟล์เก่ายังหาโจทย์ไม่เสร็จ ปุ่มจะกดไม่ได้ค้างอยู่
+  find('auto-cut-all-button').disabled = false;
+  find('auto-cut-button').disabled = false;
 
   find('message').hidden = true;
   createPageGrid();
@@ -141,6 +169,7 @@ async function showResumeButton() {
 async function resumeFile() {
   const savedFile = await loadItem('file');
   await openFile(savedFile.name, savedFile.bytes, {
+    parts: savedFile.parts,
     marks: await loadItem('marks'),
     cuts: await loadItem('cuts'),
     skipped: await loadItem('skipped'),
@@ -168,6 +197,10 @@ function createPageGrid() {
   find('page-grid').innerHTML = '';
 
   for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+    // เปิดหลายไฟล์ ให้มีชื่อไฟล์คั่นก่อนหน้าแรกของแต่ละไฟล์
+    const part = fileParts.find((item) => item.first === pageNumber);
+    if (part && fileParts.length > 1) find('page-grid').append(createFileHeading(part));
+
     const item = document.createElement('div');
     item.className = 'page-item';
     item.dataset.page = pageNumber;
@@ -188,6 +221,13 @@ function createPageGrid() {
   }
 
   updateSelectScreen();
+}
+
+function createFileHeading(part) {
+  const heading = document.createElement('h2');
+  heading.className = 'file-heading';
+  heading.textContent = part.name;
+  return heading;
 }
 
 function clickPage(pageNumber) {
@@ -213,7 +253,7 @@ function marksChanged() {
 function updateSelectScreen() {
   const allPieces = numberPieces(marks, cuts);
 
-  for (const item of find('page-grid').children) {
+  for (const item of find('page-grid').querySelectorAll('.page-item')) {
     const pageNumber = Number(item.dataset.page);
     const pieces = allPieces.filter((piece) => piece.page === pageNumber);
     updatePageItem(item, pageNumber, pieces);
@@ -396,10 +436,11 @@ async function exportPdf() {
   const button = find('download-button');
   const exportType = document.querySelector('input[name="export-type"]:checked').value;
   const groups = piecesForExport(chosenProblems(), exportType);
+  const withSpace = find('writing-space').checked;
   button.disabled = true;
 
   try {
-    const newBytes = await createPdf(pdf, fileBytes, groups);
+    const newBytes = await createPdf(pdf, fileBytes, groups, withSpace);
     const saved = await downloadPdf(newBytes, fileName.replace(/\.pdf$/i, '') + '-โจทย์.pdf');
     showMessage(saved ? 'โหลดแล้ว' : 'ยังไม่ได้บันทึกไฟล์ กดโหลดอีกครั้งได้');
   } catch (error) {
@@ -415,7 +456,7 @@ async function exportPdf() {
 
 // จอเปิดไฟล์
 find('file-input').addEventListener('change', (event) => {
-  openNewFile(event.target.files[0]);
+  openNewFiles([...event.target.files]);
   event.target.value = '';  // เพื่อให้เลือกไฟล์เดิมซ้ำได้
 });
 find('resume-button').addEventListener('click', resumeFile);
@@ -435,7 +476,7 @@ document.addEventListener('dragleave', () => {
 document.addEventListener('drop', (event) => {
   event.preventDefault();
   find('drop-area').classList.remove('dragging');
-  if (!find('screen-start').hidden) openNewFile(event.dataTransfer.files[0]);
+  if (!find('screen-start').hidden) openNewFiles([...event.dataTransfer.files]);
 });
 
 // แถบบน

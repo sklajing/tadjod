@@ -298,7 +298,8 @@ async function autoCutPage() {
   const pageMarks = [...marks];
   pageMarks[pageNumber - 1] = type;
 
-  const found = await runAutoCut(find('auto-cut-button'), pageMarks);
+  const part = fileParts.find((item) => pageNumber <= item.last);  // หาเฉพาะในไฟล์ที่หน้านี้อยู่
+  const found = await runAutoCut(find('auto-cut-button'), [part], pageMarks);
   if (!found || pageNumber !== cutPageNumber) return;
   if (!hasOld && isCut(cuts, pageNumber)) return;   // ผู้ใช้ลากกรอบเองระหว่างรอ
 
@@ -319,7 +320,7 @@ async function autoCutAll() {
   const startOver = hasOld && await askToConfirm('มีหน้าที่เลือกหรือตัดไว้แล้ว ลบของเดิมแล้วตัดใหม่ทั้งไฟล์ไหม?');
   const pageMarks = startOver ? marks.map(() => 'none') : marks;
 
-  const found = await runAutoCut(find('auto-cut-all-button'), pageMarks);
+  const found = await runAutoCut(find('auto-cut-all-button'), fileParts, pageMarks);
   if (!found) return;
   if (startOver) {
     marks.fill('none');
@@ -336,7 +337,7 @@ async function autoCutAll() {
 
   marksChanged();
   if (!find('screen-cut').hidden) updateCutScreen();  // เผื่อผู้ใช้เปิดจอตัดไว้ระหว่างรอ
-  else if (added > 0) showOverview();
+  else if (added > 0 && find('screen-start').hidden) showOverview();
 
   // หน้าที่เป็นรูปแล้วเว็บหาโจทย์ไม่เจอ ต้องบอกผู้ใช้ จะได้ไม่ตกข้อ
   const missed = found.imagePages.filter((page) => marks[page - 1] === 'none' && !isCut(cuts, page));
@@ -351,26 +352,35 @@ async function autoCutAll() {
   } else if (missed.length > 0) {
     showMessage(`หน้า ${missed.join(', ')} เป็นรูปที่เว็บหาเลขข้อไม่เจอ ต้องกด "ตัดหลายข้อ" แล้วลากกรอบเอง`, 15000);
   } else {
-    showMessage('ไม่เจอโจทย์เพิ่ม ถ้ามีข้อที่ตกไป กด "ตัดหลายข้อ" แล้วลากกรอบเองได้');
+    showMessage(`ไม่เจอโจทย์${hasOld ? 'เพิ่ม' : ''} ถ้ามีข้อที่ตกไป กด "ตัดหลายข้อ" แล้วลากกรอบเองได้`);
   }
 }
 
-// อ่านทั้งไฟล์แล้วหากรอบ ได้ null ถ้าอ่านไม่ได้ หรือผู้ใช้เปลี่ยนไฟล์ระหว่างรอ
-async function runAutoCut(button, pageMarks) {
+// อ่านทีละไฟล์แล้วหากรอบ ได้ null ถ้าอ่านไม่ได้ หรือผู้ใช้เปลี่ยนไฟล์ระหว่างรอ
+async function runAutoCut(button, parts, pageMarks) {
   const openedPdf = pdf;
+  const showProgress = (pageNumber, isPicture) => {
+    const detail = isPicture ? ' (เป็นรูป ใช้เวลาหน่อย)' : '';
+    if (pdf === openedPdf) showMessage(`กำลังหาโจทย์ หน้า ${pageNumber} จาก ${openedPdf.numPages}${detail}`, 60000);
+  };
+
   button.disabled = true;
   try {
-    const found = await findCuts(openedPdf, pageMarks, (pageNumber, isPicture) => {
-      const detail = isPicture ? ' (เป็นรูป ใช้เวลาหน่อย)' : '';
-      if (pdf === openedPdf) showMessage(`กำลังอ่านหน้า ${pageNumber} จาก ${openedPdf.numPages}${detail}`, 60000);
-    });
-    return pdf === openedPdf ? found : null;
+    const all = { imagePages: [], pieces: [], wholePages: [] };
+    for (const part of parts) {
+      const found = await findCuts(openedPdf, part, pageMarks, showProgress);
+      if (pdf !== openedPdf) return null;
+      all.imagePages.push(...found.imagePages);
+      all.pieces.push(...found.pieces);
+      all.wholePages.push(...found.wholePages);
+    }
+    return all;
   } catch (error) {
     console.error(error);
-    showMessage('อ่านตัวหนังสือในไฟล์นี้ไม่ได้ ต้องเลือกหน้าและลากกรอบเอง');
+    if (pdf === openedPdf) showMessage('อ่านตัวหนังสือในไฟล์นี้ไม่ได้ ต้องเลือกหน้าและลากกรอบเอง');
     return null;
   } finally {
-    button.disabled = false;
+    if (pdf === openedPdf) button.disabled = false;
   }
 }
 

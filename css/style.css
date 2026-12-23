@@ -220,6 +220,17 @@ button:disabled { cursor: not-allowed; }
 .privacy { margin-top: 16px; color: var(--ink-soft); font-size: 15px; }
 
 
+/* ชื่อไฟล์ที่คั่นแต่ละไฟล์ ตอนเปิดหลายไฟล์พร้อมกัน */
+.file-heading {
+  grid-column: 1 / -1;  /* ยาวเต็มแถวในตารางหน้าสไลด์ */
+  padding-bottom: 8px;
+  border-bottom: 2px dashed #b9d6ce;
+  font-size: 26px;
+  overflow-wrap: anywhere;
+}
+#overview-groups .file-heading { margin-top: 48px; }
+
+
 /* ---------- จอที่ 2: เลือกหน้า ---------- */
 
 .toolbar {
@@ -551,6 +562,7 @@ button:disabled { cursor: not-allowed; }
   cursor: pointer;
 }
 .choice input { flex: none; width: 20px; height: 20px; accent-color: var(--mat); }
+.choice.writing-space { margin-top: 12px; border-top: 3px dashed var(--mat); }
 
 .export-paper .button { width: 100%; margin-top: 20px; }
 

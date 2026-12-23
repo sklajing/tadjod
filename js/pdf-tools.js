@@ -272,8 +272,36 @@ function measurePaper(brightnessAt, width, height) {
 }
 
 
+// รวมหลายไฟล์เป็น PDF เดียว ได้ { bytes, parts } โดย parts บอกว่าไฟล์ไหนอยู่หน้าไหน
+// ถ้ามีไฟล์ที่เปิดไม่ได้ จะได้ { failed: ชื่อไฟล์นั้น }
+async function joinPdfs(files) {
+  const result = await PDFLib.PDFDocument.create();
+  const parts = [];
+
+  for (const file of files) {
+    const first = result.getPageCount() + 1;
+    try {
+      const original = await PDFLib.PDFDocument.load(await file.arrayBuffer());
+      const pages = await result.copyPages(original, original.getPageIndices());
+      pages.forEach((page) => result.addPage(page));
+    } catch (error) {
+      console.error(error);
+      return { failed: file.name };
+    }
+    parts.push({ name: file.name, first: first, last: result.getPageCount() });
+  }
+
+  const bytes = await result.save();
+  return { bytes: bytes.buffer, parts: parts };
+}
+
+
+// กระดาษ A4 สำหรับ PDF แบบมีที่ว่างให้เขียน (หน่วยของ PDF: 72 = 1 นิ้ว)
+const A4 = { width: 595, height: 842, margin: 36 };
+
 // สร้าง PDF ใหม่ โดย 1 กลุ่ม = 1 หน้า (groups มาจาก piecesForExport ใน problems.js)
-async function createPdf(pdf, bytes, groups) {
+// withSpace = true: โจทย์อยู่บนกระดาษ A4 ข้อละหน้า มีที่ว่างข้างล่างให้เขียนวิธีทำ
+async function createPdf(pdf, bytes, groups, withSpace) {
   const original = await PDFLib.PDFDocument.load(bytes);
   const result = await PDFLib.PDFDocument.create();
 
@@ -284,11 +312,13 @@ async function createPdf(pdf, bytes, groups) {
 
   for (const group of groups) {
     // หน้าที่ถูกหมุนไว้ เอามาต่อกันแล้วจะตะแคง เลยต้องแยกเป็นคนละหน้า
-    const canJoin = group.length > 1 && group.every((piece) => copyOf(piece).getRotation().angle === 0);
-    if (canJoin) {
-      await addJoinedPage(pdf, result, group, copyOf);
+    const isUpright = group.every((piece) => copyOf(piece).getRotation().angle === 0);
+    const needsSpace = withSpace && group.some((piece) => piece.type === 'question');
+    if (isUpright && (group.length > 1 || needsSpace)) {
+      await addJoinedPage(pdf, result, group, copyOf, needsSpace);
     } else {
       for (const piece of group) await addPiecePage(pdf, result, piece, copyOf(piece));
+      if (needsSpace) result.addPage([A4.width, A4.height]);
     }
   }
 
@@ -314,19 +344,24 @@ async function addPiecePage(pdf, result, piece, copy) {
 
 
 // เพิ่มหน้าที่เอาหลายชิ้นมาต่อกันจากบนลงล่าง
-async function addJoinedPage(pdf, result, group, copyOf) {
+// needsSpace = true: ย่อให้พอดีกระดาษ A4 แล้วเหลือที่ว่างข้างล่างไว้เขียน
+async function addJoinedPage(pdf, result, group, copyOf, needsSpace) {
   const wholePage = { x: 0, y: 0, width: 1, height: 1 };
   const areas = [];
   for (const piece of group) areas.push(await boxInPdf(pdf, piece.page, piece.box || wholePage));
 
-  const pageWidth = Math.max(...areas.map((area) => area.width));
-  const pageHeight = areas.reduce((sum, area) => sum + area.height, 0);
-  const page = result.addPage([pageWidth, pageHeight]);
+  const width = Math.max(...areas.map((area) => area.width));
+  const height = areas.reduce((sum, area) => sum + area.height, 0);
+  const margin = needsSpace ? A4.margin : 0;
+  const page = result.addPage(needsSpace ? [A4.width, A4.height] : [width, height]);
+  const scale = needsSpace
+    ? Math.min(1, (A4.width - margin * 2) / width, (A4.height - margin * 2) / height)
+    : 1;
 
-  let y = pageHeight;  // PDF นับจากล่างขึ้นบน เลยเริ่มที่ขอบบนแล้วลบลงมา
+  let y = page.getHeight() - margin;  // PDF นับจากล่างขึ้นบน เลยเริ่มที่ขอบบนแล้วลบลงมา
   for (let i = 0; i < group.length; i++) {
     const area = areas[i];
-    y -= area.height;
+    y -= area.height * scale;
 
     const picture = await result.embedPage(copyOf(group[i]), {
       left: area.x,
@@ -334,18 +369,22 @@ async function addJoinedPage(pdf, result, group, copyOf) {
       right: area.x + area.width,
       top: area.y + area.height,
     });
-    page.drawPage(picture, { x: 0, y: y });
+    page.drawPage(picture, { x: margin, y: y, xScale: scale, yScale: scale });
 
     for (const cover of group[i].covers || []) {
       const place = await boxInPdf(pdf, group[i].page, cover);
       page.drawRectangle({
-        ...place,
-        x: place.x - area.x,
-        y: place.y - area.y + y,
+        x: margin + (place.x - area.x) * scale,
+        y: y + (place.y - area.y) * scale,
+        width: place.width * scale,
+        height: place.height * scale,
         color: colorInPdf(cover.color),
       });
     }
   }
+
+  // โจทย์ยาวจนเหลือที่น้อยกว่า 1 ใน 3 ของหน้า เพิ่มกระดาษเปล่าให้อีกหน้า
+  if (needsSpace && y < A4.height / 3) result.addPage([A4.width, A4.height]);
 }
 
 
